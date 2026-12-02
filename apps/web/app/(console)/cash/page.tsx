@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Panel, DataTable, StatusPill, Button, Input } from "@stoker/ui";
 import { Plus, ShieldCheck } from "lucide-react";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function CashConsolePage() {
   const [showIssueModal, setShowIssueModal] = useState(false);
@@ -112,6 +113,15 @@ export default function CashConsolePage() {
     {
       header: "Status",
       accessor: (row: typeof floatsList[0]) => <StatusPill status={row.status} />,
+    },
+    {
+      header: "Actions",
+      accessor: (row: typeof floatsList[0]) => (
+        <DeleteButton
+          recordName={`petty cash float — "${row.site}, ${row.issued}"`}
+          onDelete={() => setFloatsList((prev) => prev.filter((f) => f.id !== row.id))}
+        />
+      ),
     },
   ];
 

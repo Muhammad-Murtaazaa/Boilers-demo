@@ -13,6 +13,7 @@ import {
   Activity,
 } from "lucide-react";
 import { DemoStore, DemoWaterTest, DemoBoiler } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function LabPage() {
   const [waterTests, setWaterTests] = useState<DemoWaterTest[]>([]);
@@ -250,6 +251,7 @@ export default function LabPage() {
                 <th className="py-3 px-3">Phosphate</th>
                 <th className="py-3 px-3">Status</th>
                 <th className="py-3 px-3">Action Recorded</th>
+                <th className="py-3 px-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -289,6 +291,12 @@ export default function LabPage() {
                     </td>
                     <td className="py-3 px-3 text-gray-600 max-w-xs truncate">
                       {test.correctiveAction || "None"}
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      <DeleteButton
+                        recordName={`water test — "${test.sampleNumber}" (${test.boilerModel}, ${test.siteName})`}
+                        onDelete={() => DemoStore.deleteWaterTest(test.id)}
+                      />
                     </td>
                   </tr>
                 );

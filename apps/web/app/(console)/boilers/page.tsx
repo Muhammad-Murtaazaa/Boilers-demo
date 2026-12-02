@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { Panel, DataTable, StatusPill, Button, Input } from "@stoker/ui";
 import { Plus } from "lucide-react";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function BoilersConsolePage() {
   const [boilersList, setBoilersList] = useState([
@@ -99,6 +100,17 @@ export default function BoilersConsolePage() {
       header: "Fuel Compatibility",
       accessor: (row: typeof boilersList[0]) => (
         <span className="text-xs text-[var(--ink-2)]">{row.fuel}</span>
+      ),
+    },
+    {
+      header: "Actions",
+      accessor: (row: typeof boilersList[0]) => (
+        <DeleteButton
+          recordName={`boiler — "${row.serialNo} (${row.makeModel})"`}
+          onDelete={() =>
+            setBoilersList((prev) => prev.filter((b) => b.id !== row.id))
+          }
+        />
       ),
     },
   ];
