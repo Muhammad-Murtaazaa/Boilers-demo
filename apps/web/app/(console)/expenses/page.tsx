@@ -29,6 +29,7 @@ import {
   DemoSupplier,
   DemoWorker,
 } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function ExpensesConsolePage() {
   const [activeTab, setActiveTab] = useState<"EXPENSES" | "VOUCHERS" | "SALARIES">("EXPENSES");
@@ -384,6 +385,7 @@ export default function ExpensesConsolePage() {
                     <th className="py-3 px-4 text-right">Amount (PKR)</th>
                     <th className="py-3 px-4">Logged By</th>
                     <th className="py-3 px-4 text-right">Timestamp</th>
+                    <th className="py-3 px-4 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -405,6 +407,12 @@ export default function ExpensesConsolePage() {
                       <td className="py-3 px-4 text-gray-600 font-medium">{exp.loggedBy}</td>
                       <td className="py-3 px-4 text-right text-gray-400 font-mono text-[11px]">
                         {exp.date}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <DeleteButton
+                          recordName={`expense — "${exp.description} (${exp.category}) at ${exp.siteName}, Rs. ${exp.amount.toLocaleString("en-PK")}"`}
+                          onDelete={() => DemoStore.deleteExpense(exp.id)}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -507,12 +515,18 @@ export default function ExpensesConsolePage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <button
-                          onClick={() => setInspectVoucher(vch)}
-                          className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
-                        >
-                          View Voucher
-                        </button>
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => setInspectVoucher(vch)}
+                            className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
+                          >
+                            View Voucher
+                          </button>
+                          <DeleteButton
+                            recordName={`voucher — "${vch.voucherNumber}, Rs. ${vch.amount.toLocaleString("en-PK")}"`}
+                            onDelete={() => DemoStore.deleteVoucher(vch.id)}
+                          />
+                        </div>
                       </td>
                     </tr>
                   ))}

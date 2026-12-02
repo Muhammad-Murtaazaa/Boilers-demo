@@ -20,6 +20,7 @@ import {
   Filter,
 } from "lucide-react";
 import { DemoStore, DemoSteamRecord, DemoBoiler, DemoUserAccount } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 const METER_IMAGE_PRESETS = [
   {
@@ -473,12 +474,18 @@ export default function SteamProductionPage() {
 
                   {/* Action */}
                   <td className="py-3 px-4 text-right">
-                    <button
-                      onClick={() => setLightboxRecord(rec)}
-                      className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
-                    >
-                      Inspect Proof
-                    </button>
+                    <div className="flex items-center justify-end gap-1">
+                      <button
+                        onClick={() => setLightboxRecord(rec)}
+                        className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
+                      >
+                        Inspect Proof
+                      </button>
+                      <DeleteButton
+                        recordName={`steam record — "${rec.recordNumber}" (${rec.boilerModel}, ${rec.siteName}, ${rec.date})`}
+                        onDelete={() => DemoStore.deleteSteamRecord(rec.id)}
+                      />
+                    </div>
                   </td>
                 </tr>
               ))}
