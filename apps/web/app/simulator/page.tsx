@@ -37,6 +37,7 @@ import {
   DemoSteamRecord,
   DemoMonthEndReconciliation,
 } from "../demo-store";
+import DeleteButton from "../(console)/_components/DeleteButton";
 
 export default function SimulatorPage() {
   const [boilers, setBoilers] = useState<DemoBoiler[]>([]);
@@ -1141,6 +1142,12 @@ export default function SimulatorPage() {
                       {disp.deliveryDate}
                     </span>
                   </div>
+
+                  <DeleteButton
+                    iconOnly
+                    recordName={`fuel dispatch — "${disp.fuelType}, ${disp.receivedTons}t from ${disp.vendorName} (${disp.vehicleNo}), Rs. ${disp.totalCostPkr.toLocaleString("en-PK")}"`}
+                    onDelete={() => DemoStore.deleteFuelDispatch(disp.id)}
+                  />
                 </div>
               ))}
 
@@ -1175,6 +1182,12 @@ export default function SimulatorPage() {
                       Dual Proofs ✓
                     </span>
                   </div>
+
+                  <DeleteButton
+                    iconOnly
+                    recordName={`steam record — "${stm.boilerModel}, ${stm.steamGeneratedTons}t steam, ${stm.shift} on ${stm.date}"`}
+                    onDelete={() => DemoStore.deleteSteamRecord(stm.id)}
+                  />
                 </div>
               ))}
 
@@ -1209,6 +1222,12 @@ export default function SimulatorPage() {
                       {idx === 0 ? "Just now" : exp.date}
                     </span>
                   </div>
+
+                  <DeleteButton
+                    iconOnly
+                    recordName={`expense — "${exp.description} (${exp.category}), Rs. ${exp.amount.toLocaleString("en-PK")}"`}
+                    onDelete={() => DemoStore.deleteExpense(exp.id)}
+                  />
                 </div>
               ))}
             </div>
