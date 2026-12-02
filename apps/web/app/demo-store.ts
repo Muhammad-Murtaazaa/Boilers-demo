@@ -2661,6 +2661,23 @@ export const DemoStore = {
     return newExpense;
   },
 
+
+  deleteExpense(id: string): void {
+    if (typeof window === "undefined") return;
+    const target = this.getExpenses().find((e) => e.id === id);
+    const updated = this.getExpenses().filter((e) => e.id !== id);
+    localStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(updated));
+    if (target) {
+      const boilers = this.getBoilers().map((b) =>
+        b.id === target.boilerId
+          ? { ...b, dailyRunningCost: Number(Math.max(0, b.dailyRunningCost - target.amount).toFixed(2)) }
+          : b
+      );
+      localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(boilers));
+    }
+    this.notify();
+  },
+
   // ===== Plant Maintenance (CMMS) =====
   getWorkOrders(): DemoWorkOrder[] {
     if (typeof window === "undefined") return INITIAL_WORK_ORDERS;
@@ -2736,6 +2753,20 @@ export const DemoStore = {
       this.notify();
     }
     return newPm;
+  },
+
+
+  deleteWorkOrder(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getWorkOrders().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.WORK_ORDERS, JSON.stringify(updated));
+    this.notify();
+  },
+  deletePMSchedule(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getPMSchedules().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.PM_SCHEDULES, JSON.stringify(updated));
+    this.notify();
   },
 
   // ===== Suppliers & Vendors =====
@@ -2826,6 +2857,14 @@ export const DemoStore = {
     this.notify();
   },
 
+
+  deletePurchaseOrder(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getPurchaseOrders().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.PURCHASE_ORDERS, JSON.stringify(updated));
+    this.notify();
+  },
+
   // ===== Invoices =====
   getInvoices(): DemoSteamInvoice[] {
     if (typeof window === "undefined") return INITIAL_INVOICES;
@@ -2873,6 +2912,14 @@ export const DemoStore = {
     this.notify();
   },
 
+
+  deleteInvoice(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getInvoices().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(updated));
+    this.notify();
+  },
+
   // ===== Water Chemistry & Lab =====
   getWaterTests(): DemoWaterTest[] {
     if (typeof window === "undefined") return INITIAL_WATER_TESTS;
@@ -2904,6 +2951,14 @@ export const DemoStore = {
       this.notify();
     }
     return newTest;
+  },
+
+
+  deleteWaterTest(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getWaterTests().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.WATER_TESTS, JSON.stringify(updated));
+    this.notify();
   },
 
   // ===== Stock Categories (Settings) =====
@@ -3037,6 +3092,14 @@ export const DemoStore = {
     this.notify();
   },
 
+
+  deleteInventoryItem(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getInventory().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(updated));
+    this.notify();
+  },
+
   // ===== Stock Movements (Stock In & Stock Out) =====
   getStockMovements(): DemoStockMovement[] {
     if (typeof window === "undefined") return INITIAL_STOCK_MOVEMENTS;
@@ -3152,6 +3215,14 @@ export const DemoStore = {
     return newMovement;
   },
 
+
+  deleteStockMovement(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getStockMovements().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.STOCK_MOVEMENTS, JSON.stringify(updated));
+    this.notify();
+  },
+
   // ===== Steam Records (Daily, Weekly, Monthly) =====
   getSteamRecords(): DemoSteamRecord[] {
     if (typeof window === "undefined") return INITIAL_STEAM_RECORDS;
@@ -3182,6 +3253,14 @@ export const DemoStore = {
       this.notify();
     }
     return newRecord;
+  },
+
+
+  deleteSteamRecord(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getSteamRecords().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.STEAM_RECORDS, JSON.stringify(updated));
+    this.notify();
   },
 
   // ===== Financial Vouchers =====
@@ -3220,6 +3299,14 @@ export const DemoStore = {
     if (typeof window === "undefined") return;
     const current = this.getVouchers();
     const updated = current.map((v) => (v.id === id ? { ...v, status } : v));
+    localStorage.setItem(STORAGE_KEYS.VOUCHERS, JSON.stringify(updated));
+    this.notify();
+  },
+
+
+  deleteVoucher(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getVouchers().filter((r) => r.id !== id);
     localStorage.setItem(STORAGE_KEYS.VOUCHERS, JSON.stringify(updated));
     this.notify();
   },
@@ -3288,6 +3375,14 @@ export const DemoStore = {
     return newRec;
   },
 
+
+  deleteMonthEndReconciliation(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getMonthEndReconciliations().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.MONTH_END, JSON.stringify(updated));
+    this.notify();
+  },
+
   // ===== User Accounts & Role Permissions =====
   getUserAccounts(): DemoUserAccount[] {
     if (typeof window === "undefined") return INITIAL_USERS;
@@ -3340,6 +3435,15 @@ export const DemoStore = {
     if (typeof window === "undefined") return;
     const current = this.getUserAccounts();
     const updated = current.map((u) => (u.id === id ? { ...u, ...updates } : u));
+    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updated));
+    this.notify();
+  },
+
+
+  deleteUserAccount(id: string): void {
+    if (typeof window === "undefined") return;
+    if (this.getActiveUser().id === id) return; // never delete the signed-in account
+    const updated = this.getUserAccounts().filter((u) => u.id !== id);
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(updated));
     this.notify();
   },
@@ -3400,6 +3504,14 @@ export const DemoStore = {
       this.notify();
     }
     return newDisp;
+  },
+
+
+  deleteFuelDispatch(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getFuelDispatches().filter((r) => r.id !== id);
+    localStorage.setItem(STORAGE_KEYS.FUEL_DISPATCHES, JSON.stringify(updated));
+    this.notify();
   },
 
   // ===== General Ledger & Journal Accounting =====
