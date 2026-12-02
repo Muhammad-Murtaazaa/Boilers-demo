@@ -32,6 +32,7 @@ import {
   DemoInventoryItem,
   DemoStockCategory,
 } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function ProcurementPage() {
   const [activeTab, setActiveTab] = useState<"ORDERS" | "VENDORS" | "WEIGHBRIDGE">("ORDERS");
@@ -475,16 +476,22 @@ export default function ProcurementPage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        {po.status === "In Transit" ? (
-                          <button
-                            onClick={() => DemoStore.updatePOStatus(po.id, "Received & Verified")}
-                            className="px-2.5 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors"
-                          >
-                            Verify Intake
-                          </button>
-                        ) : (
-                          <span className="text-[10px] text-gray-400 font-semibold">Done</span>
-                        )}
+                        <div className="flex items-center justify-end gap-1">
+                          {po.status === "In Transit" ? (
+                            <button
+                              onClick={() => DemoStore.updatePOStatus(po.id, "Received & Verified")}
+                              className="px-2.5 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg border border-emerald-200 transition-colors"
+                            >
+                              Verify Intake
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-gray-400 font-semibold">Done</span>
+                          )}
+                          <DeleteButton
+                            recordName={`purchase order — "${po.poNumber}" (${po.supplierName}, Rs. ${po.totalAmount.toLocaleString("en-PK")})`}
+                            onDelete={() => DemoStore.deletePurchaseOrder(po.id)}
+                          />
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -583,13 +590,20 @@ export default function ProcurementPage() {
                     <span>{vendor.rating.toFixed(1)} / 5.0</span>
                   </div>
 
-                  <button
-                    onClick={() => setInspectedVendor(vendor)}
-                    className="flex items-center gap-1 text-xs font-bold text-[#FF6600] hover:underline"
-                  >
-                    <span>Vendor Profile</span>
-                    <ChevronRight className="w-3 h-3" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    <DeleteButton
+                      recordName={`supplier — "${vendor.name}"`}
+                      onDelete={() => DemoStore.deleteSupplier(vendor.id)}
+                    />
+
+                    <button
+                      onClick={() => setInspectedVendor(vendor)}
+                      className="flex items-center gap-1 text-xs font-bold text-[#FF6600] hover:underline"
+                    >
+                      <span>Vendor Profile</span>
+                      <ChevronRight className="w-3 h-3" />
+                    </button>
+                  </div>
                 </div>
               </div>
             ))}

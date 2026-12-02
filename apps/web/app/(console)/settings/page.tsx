@@ -26,6 +26,7 @@ import {
   DemoRolePermissions,
   DemoBoiler,
 } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function SettingsConsolePage() {
   const [activeTab, setActiveTab] = useState<"CATEGORIES_UNITS" | "USERS" | "PERMISSIONS" | "GENERAL">("CATEGORIES_UNITS");
@@ -460,19 +461,28 @@ export default function SettingsConsolePage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right">
-                        {!isCurrentActive ? (
-                          <button
-                            onClick={() => {
-                              DemoStore.setActiveUser(u.id);
-                              showSavedBadge(`Active session switched to ${u.name}`);
-                            }}
-                            className="px-2.5 py-1 text-[11px] font-bold text-[#FF6600] hover:bg-orange-50 rounded-lg transition-colors border border-orange-200"
-                          >
-                            Switch To
-                          </button>
-                        ) : (
-                          <span className="text-[10px] font-bold text-gray-400">Active</span>
-                        )}
+                        <div className="flex items-center justify-end gap-1">
+                          {!isCurrentActive ? (
+                            <>
+                              <button
+                                onClick={() => {
+                                  DemoStore.setActiveUser(u.id);
+                                  showSavedBadge(`Active session switched to ${u.name}`);
+                                }}
+                                className="px-2.5 py-1 text-[11px] font-bold text-[#FF6600] hover:bg-orange-50 rounded-lg transition-colors border border-orange-200"
+                              >
+                                Switch To
+                              </button>
+                              <DeleteButton
+                                iconOnly
+                                recordName={`user account — "${u.name} (${u.role})"`}
+                                onDelete={() => DemoStore.deleteUserAccount(u.id)}
+                              />
+                            </>
+                          ) : (
+                            <span className="text-[10px] font-bold text-gray-400">Active</span>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );
