@@ -1,5 +1,7 @@
 "use client";
 
+import { startSharedSync } from "./demo-store-sync";
+
 export interface DemoWorker {
   id: string;
   name: string;
@@ -374,7 +376,7 @@ export interface DemoRolePermissions {
 
 // ===== INITIAL DATA (ALL IN PKR / RS.) =====
 
-const INITIAL_BOILERS: DemoBoiler[] = [
+export const INITIAL_BOILERS: DemoBoiler[] = [
   {
     id: "blr-01",
     code: "BLR-8456-VWK",
@@ -529,7 +531,7 @@ const INITIAL_BOILERS: DemoBoiler[] = [
   },
 ];
 
-const INITIAL_STAFF: DemoWorker[] = [
+export const INITIAL_STAFF: DemoWorker[] = [
   {
     id: "emp-01",
     code: "EMP-101",
@@ -714,7 +716,7 @@ const INITIAL_STAFF: DemoWorker[] = [
   },
 ];
 
-const INITIAL_EXPENSES: DemoExpense[] = [
+export const INITIAL_EXPENSES: DemoExpense[] = [
   {
     id: "exp-01",
     boilerId: "blr-01",
@@ -813,7 +815,7 @@ const INITIAL_EXPENSES: DemoExpense[] = [
   },
 ];
 
-const INITIAL_WORK_ORDERS: DemoWorkOrder[] = [
+export const INITIAL_WORK_ORDERS: DemoWorkOrder[] = [
   {
     id: "wo-101",
     code: "WO-2026-041",
@@ -889,7 +891,7 @@ const INITIAL_WORK_ORDERS: DemoWorkOrder[] = [
   },
 ];
 
-const INITIAL_PM_SCHEDULES: DemoPMSchedule[] = [
+export const INITIAL_PM_SCHEDULES: DemoPMSchedule[] = [
   {
     id: "pm-01",
     code: "PMS-W01",
@@ -948,7 +950,7 @@ const INITIAL_PM_SCHEDULES: DemoPMSchedule[] = [
   },
 ];
 
-const INITIAL_SUPPLIERS: DemoSupplier[] = [
+export const INITIAL_SUPPLIERS: DemoSupplier[] = [
   {
     id: "sup-01",
     code: "VEN-PAB-01",
@@ -1041,7 +1043,7 @@ const INITIAL_SUPPLIERS: DemoSupplier[] = [
   },
 ];
 
-const INITIAL_PURCHASE_ORDERS: DemoPurchaseOrder[] = [
+export const INITIAL_PURCHASE_ORDERS: DemoPurchaseOrder[] = [
   {
     id: "po-101",
     poNumber: "PO-2026-108",
@@ -1114,7 +1116,7 @@ const INITIAL_PURCHASE_ORDERS: DemoPurchaseOrder[] = [
   },
 ];
 
-const INITIAL_INVOICES: DemoSteamInvoice[] = [
+export const INITIAL_INVOICES: DemoSteamInvoice[] = [
   {
     id: "inv-01",
     invoiceNumber: "INV-STM-2026-091",
@@ -1186,7 +1188,7 @@ const INITIAL_INVOICES: DemoSteamInvoice[] = [
   },
 ];
 
-const INITIAL_WATER_TESTS: DemoWaterTest[] = [
+export const INITIAL_WATER_TESTS: DemoWaterTest[] = [
   {
     id: "lab-01",
     sampleNumber: "LAB-2026-088",
@@ -1240,7 +1242,7 @@ const INITIAL_WATER_TESTS: DemoWaterTest[] = [
   },
 ];
 
-const INITIAL_INVENTORY: DemoInventoryItem[] = [
+export const INITIAL_INVENTORY: DemoInventoryItem[] = [
   {
     id: "inv-01",
     sku: "SKU-FUEL-RH",
@@ -1335,7 +1337,7 @@ const INITIAL_INVENTORY: DemoInventoryItem[] = [
 ];
 
 // Predefined Stock Categories
-const INITIAL_STOCK_CATEGORIES: DemoStockCategory[] = [
+export const INITIAL_STOCK_CATEGORIES: DemoStockCategory[] = [
   { id: "cat-01", name: "Biofuel Bulk", code: "BIO-BULK", description: "Solid biomass fuel including rice husk, wood pellets, bagasse, and briquettes", isPredefined: true },
   { id: "cat-02", name: "Water Chemicals", code: "WTR-CHEM", description: "Boiler feed treatment, scale inhibitors, oxygen scavengers, and resin", isPredefined: true },
   { id: "cat-03", name: "Mechanical Spares", code: "MECH-SPARE", description: "Pumps, impellers, stoker chain links, grate bars, and bearings", isPredefined: true },
@@ -1346,7 +1348,7 @@ const INITIAL_STOCK_CATEGORIES: DemoStockCategory[] = [
 ];
 
 // Predefined Stock Units
-const INITIAL_STOCK_UNITS: DemoStockUnit[] = [
+export const INITIAL_STOCK_UNITS: DemoStockUnit[] = [
   { id: "unit-01", name: "Tonnes", abbreviation: "Tonnes", type: "Weight", isPredefined: true },
   { id: "unit-02", name: "Kilograms", abbreviation: "kg", type: "Weight", isPredefined: true },
   { id: "unit-03", name: "Litres", abbreviation: "L", type: "Volume", isPredefined: true },
@@ -1358,7 +1360,7 @@ const INITIAL_STOCK_UNITS: DemoStockUnit[] = [
 ];
 
 // Initial Stock Movements (Stock In & Stock Out)
-const INITIAL_STOCK_MOVEMENTS: DemoStockMovement[] = [
+export const INITIAL_STOCK_MOVEMENTS: DemoStockMovement[] = [
   {
     id: "sm-01",
     movementNumber: "SM-IN-2026-101",
@@ -1463,7 +1465,7 @@ const INITIAL_STOCK_MOVEMENTS: DemoStockMovement[] = [
 ];
 
 // Initial Steam Records (Daily, Weekly, Monthly with 2 photos: Meter reading & Steam output)
-const INITIAL_STEAM_RECORDS: DemoSteamRecord[] = [
+export const INITIAL_STEAM_RECORDS: DemoSteamRecord[] = [
   {
     id: "stm-01",
     recordNumber: "STM-2026-101",
@@ -1621,7 +1623,7 @@ const INITIAL_STEAM_RECORDS: DemoSteamRecord[] = [
 ];
 
 // Initial Financial Vouchers (in PKR)
-const INITIAL_VOUCHERS: DemoVoucher[] = [
+export const INITIAL_VOUCHERS: DemoVoucher[] = [
   {
     id: "vch-01",
     voucherNumber: "VCH-2026-081",
@@ -1745,7 +1747,7 @@ const INITIAL_VOUCHERS: DemoVoucher[] = [
 ];
 
 // Initial Staff Salaries (in PKR)
-const INITIAL_SALARIES: DemoStaffSalary[] = [
+export const INITIAL_SALARIES: DemoStaffSalary[] = [
   {
     id: "sal-01",
     month: "October 2026",
@@ -1891,7 +1893,7 @@ const INITIAL_SALARIES: DemoStaffSalary[] = [
 ];
 
 // Initial Month-End Fuel Reconciliation
-const INITIAL_MONTH_END: DemoMonthEndReconciliation[] = [
+export const INITIAL_MONTH_END: DemoMonthEndReconciliation[] = [
   {
     id: "rec-01",
     code: "REC-2026-SEP-APX",
@@ -1983,7 +1985,7 @@ const INITIAL_MONTH_END: DemoMonthEndReconciliation[] = [
 ];
 
 // Initial User Accounts
-const INITIAL_USERS: DemoUserAccount[] = [
+export const INITIAL_USERS: DemoUserAccount[] = [
   {
     id: "usr-01",
     name: "Farooq Ahmed",
@@ -2055,7 +2057,7 @@ const INITIAL_USERS: DemoUserAccount[] = [
 ];
 
 // Initial Role Permissions Matrix
-const INITIAL_ROLE_PERMISSIONS: Record<string, DemoRolePermissions> = {
+export const INITIAL_ROLE_PERMISSIONS: Record<string, DemoRolePermissions> = {
   "Super Admin": {
     boilers: { view: true, manage: true },
     steam: { view: true, log: true, approve: true },
@@ -2104,7 +2106,7 @@ const INITIAL_ROLE_PERMISSIONS: Record<string, DemoRolePermissions> = {
 };
 
 
-const INITIAL_FUEL_DISPATCHES: DemoFuelDispatch[] = [
+export const INITIAL_FUEL_DISPATCHES: DemoFuelDispatch[] = [
   {
     id: "disp-01",
     dispatchNo: "DSP-2026-081",
@@ -2308,7 +2310,7 @@ const INITIAL_FUEL_DISPATCHES: DemoFuelDispatch[] = [
 ];
 
 
-const INITIAL_LEDGER_ACCOUNTS: DemoLedgerAccount[] = [
+export const INITIAL_LEDGER_ACCOUNTS: DemoLedgerAccount[] = [
   { code: "1010", name: "Habib Bank Ltd (Main Operating A/C)", type: "Asset", category: "Current Assets", balance: 14850000, normalBalance: "Debit", description: "Primary centralized treasury and vendor disbursements" },
   { code: "1020", name: "Petty Cash Float - Riverside Mill (RVR)", type: "Asset", category: "Current Assets", balance: 127500, normalBalance: "Debit", description: "Stationed supervisor Tariq Mahmood float custody" },
   { code: "1021", name: "Petty Cash Float - Faisalabad (FSD)", type: "Asset", category: "Current Assets", balance: 135000, normalBalance: "Debit", description: "Stationed supervisor Ali Asghar float custody" },
@@ -2325,7 +2327,7 @@ const INITIAL_LEDGER_ACCOUNTS: DemoLedgerAccount[] = [
   { code: "5040", name: "Plant Repair & Preventive Maintenance", type: "Expense", category: "Operating Expense", balance: 642000, normalBalance: "Debit", description: "Valves, seals, refractories, electrical overhauls" },
 ];
 
-const INITIAL_JOURNAL_ENTRIES: DemoJournalEntry[] = [
+export const INITIAL_JOURNAL_ENTRIES: DemoJournalEntry[] = [
   {
     id: "je-01",
     entryNo: "JV-2026-00108",
@@ -2472,7 +2474,7 @@ const INITIAL_JOURNAL_ENTRIES: DemoJournalEntry[] = [
   },
 ];
 
-const STORAGE_KEYS = {
+export const STORAGE_KEYS = {
   BOILERS: "stoker_demo_boilers_pkr_v1",
   STAFF: "stoker_demo_staff_pkr_v1",
   EXPENSES: "stoker_demo_expenses_pkr_v1",
@@ -2497,6 +2499,14 @@ const STORAGE_KEYS = {
   JOURNAL_ENTRIES: "stoker_demo_journal_entries_pkr_v2",
   LEDGER_ACCOUNTS: "stoker_demo_ledger_accounts_pkr_v2",
 };
+
+// Set by the shared-sync engine (./demo-store-sync.ts) so resetStore()
+// can also reset the server-shared state for everyone, not just here.
+let sharedResetHandler: (() => void) | null = null;
+
+export function __setSharedResetHandler(fn: (() => void) | null): void {
+  sharedResetHandler = fn;
+}
 
 export const DemoStore = {
   // ===== Boilers =====
@@ -3482,6 +3492,8 @@ export const DemoStore = {
     localStorage.setItem(STORAGE_KEYS.PERMISSIONS, JSON.stringify(INITIAL_ROLE_PERMISSIONS));
     localStorage.setItem(STORAGE_KEYS.ACTIVE_USER_ID, INITIAL_USERS[0]?.id || "usr-01");
     this.notify();
+    // Propagate the reset to the shared server state (all users/devices).
+    if (sharedResetHandler) sharedResetHandler();
   },
 
   notify(): void {
@@ -3500,3 +3512,15 @@ export const DemoStore = {
     };
   },
 };
+
+
+// Shared live sync lives in ./demo-store-sync.ts. It is started once
+// from here (this module is imported by every surface — console, field
+// app, simulator), and its status helpers are re-exported so existing
+// imports from "../demo-store" keep working.
+export { getSyncStatus, subscribeSyncStatus } from "./demo-store-sync";
+export type { SyncStatus } from "./demo-store-sync";
+
+if (typeof window !== "undefined") {
+  startSharedSync();
+}
