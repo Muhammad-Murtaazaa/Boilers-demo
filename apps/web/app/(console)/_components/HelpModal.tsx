@@ -58,7 +58,8 @@ export default function HelpModal({
           <p className="text-sm text-gray-600 leading-relaxed">
             Stoker Boilers keeps track of every boiler at every client site — who is running it,
             what it costs each day, and what steam it produces. Everything you change is saved
-            automatically on this device, so you can explore freely.
+            automatically and shared live — everyone using the software sees the same data,
+            so please treat shared changes (and especially Reset) with care.
           </p>
 
           <div>

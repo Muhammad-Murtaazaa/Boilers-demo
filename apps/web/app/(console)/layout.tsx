@@ -34,7 +34,13 @@ import {
   ListFilter,
   AlertTriangle,
 } from "lucide-react";
-import { DemoStore, DemoUserAccount } from "../demo-store";
+import {
+  DemoStore,
+  DemoUserAccount,
+  getSyncStatus,
+  subscribeSyncStatus,
+  SyncStatus,
+} from "../demo-store";
 import GlobalSearch from "./_components/GlobalSearch";
 import HelpModal from "./_components/HelpModal";
 import { useState, useRef, useEffect } from "react";
@@ -136,7 +142,15 @@ export default function ConsoleLayout({
   const [searchOpen, setSearchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>("syncing");
   const userMenuRef = useRef<HTMLDivElement>(null);
+
+  // Shared live-sync status pill (DemoStore sync engine)
+  useEffect(() => {
+    setSyncStatus(getSyncStatus());
+    const unsub = subscribeSyncStatus(setSyncStatus);
+    return () => unsub();
+  }, []);
 
   const refreshUser = () => {
     setActiveUser(DemoStore.getActiveUser());
@@ -515,6 +529,49 @@ export default function ConsoleLayout({
             </kbd>
           </button>
 
+          {/* Shared sync status — everyone sees the same live data */}
+          <span
+            role="status"
+            title={
+              syncStatus === "live"
+                ? "Live — shared with everyone"
+                : syncStatus === "syncing"
+                  ? "Syncing…"
+                  : "Offline — will sync when back"
+            }
+            aria-label={
+              syncStatus === "live"
+                ? "Live, shared with everyone"
+                : syncStatus === "syncing"
+                  ? "Syncing"
+                  : "Offline, will sync when back"
+            }
+            className={`flex items-center gap-1.5 min-h-[40px] px-3 rounded-full border text-xs font-bold shrink-0 ${
+              syncStatus === "live"
+                ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                : syncStatus === "syncing"
+                  ? "bg-amber-50 border-amber-200 text-amber-700"
+                  : "bg-red-50 border-red-200 text-red-600"
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                syncStatus === "live"
+                  ? "bg-emerald-500"
+                  : syncStatus === "syncing"
+                    ? "bg-amber-500 animate-pulse"
+                    : "bg-red-500"
+              }`}
+            />
+            <span className="hidden xl:inline">
+              {syncStatus === "live"
+                ? "Live — shared with everyone"
+                : syncStatus === "syncing"
+                  ? "Syncing…"
+                  : "Offline — will sync when back"}
+            </span>
+          </span>
+
           {/* Help */}
           <button
             onClick={() => setHelpOpen(true)}
@@ -677,9 +734,9 @@ export default function ConsoleLayout({
               Reset all demo data?
             </h2>
             <p className="text-sm text-gray-500 mt-2 leading-relaxed">
-              This resets all demo data on this device — boilers, staff, expenses and
-              everything else goes back to how it started. Other people&apos;s devices
-              are not affected.
+              This resets the shared demo data for EVERYONE using this software —
+              boilers, staff, expenses and everything else goes back to how it
+              started, on every device.
             </p>
             <div className="flex gap-2 mt-6">
               <button
