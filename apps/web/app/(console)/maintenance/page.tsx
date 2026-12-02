@@ -17,6 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { DemoStore, DemoWorkOrder, DemoPMSchedule, DemoBoiler } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function MaintenancePage() {
   const [activeTab, setActiveTab] = useState<"WORK_ORDERS" | "SCHEDULES" | "CERTIFICATES">("WORK_ORDERS");
@@ -379,6 +380,11 @@ export default function MaintenancePage() {
                           <CheckCircle2 className="w-3.5 h-3.5" /> Closed
                         </span>
                       )}
+
+                      <DeleteButton
+                        recordName={`work order — "${wo.code}: ${wo.title} (${wo.boilerModel})"`}
+                        onDelete={() => DemoStore.deleteWorkOrder(wo.id)}
+                      />
                     </div>
                   </div>
                 );
@@ -407,6 +413,7 @@ export default function MaintenancePage() {
                     <th className="py-3 px-3">Next Due Date</th>
                     <th className="py-3 px-3">Criticality</th>
                     <th className="py-3 px-3">Status</th>
+                    <th className="py-3 px-3">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -445,6 +452,12 @@ export default function MaintenancePage() {
                         >
                           {sc.status}
                         </span>
+                      </td>
+                      <td className="py-3 px-3">
+                        <DeleteButton
+                          recordName={`PM schedule — "${sc.code}: ${sc.taskName} (${sc.boilerModel})"`}
+                          onDelete={() => DemoStore.deletePMSchedule(sc.id)}
+                        />
                       </td>
                     </tr>
                   ))}

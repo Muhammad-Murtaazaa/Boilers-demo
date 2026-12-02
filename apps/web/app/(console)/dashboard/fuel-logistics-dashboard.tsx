@@ -30,6 +30,7 @@ import {
   DemoBoiler,
   DemoMonthEndReconciliation,
 } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export function FuelLogisticsDashboard() {
   const [suppliers, setSuppliers] = useState<DemoSupplier[]>([]);
@@ -419,6 +420,7 @@ export function FuelLogisticsDashboard() {
                   <th className="py-3 px-4 text-center">Physical Silo Dip</th>
                   <th className="py-3 px-4 text-center">Variance (kg / %)</th>
                   <th className="py-3 px-4 text-center">Reserve Runway</th>
+                  <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 font-mono text-[11px]">
@@ -466,6 +468,13 @@ export function FuelLogisticsDashboard() {
                     <td className="py-3 px-4 text-center font-sans font-bold text-emerald-700">
                       {(me.physicalDipStock / 3.2).toFixed(1)} Days
                     </td>
+
+                    <td className="py-3 px-4 text-right font-sans">
+                      <DeleteButton
+                        recordName={`month-end reconciliation — "${me.code}" (${me.month}, ${me.siteName})`}
+                        onDelete={() => DemoStore.deleteMonthEndReconciliation(me.id)}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -487,6 +496,7 @@ export function FuelLogisticsDashboard() {
                   <td className="py-3 px-4 text-center font-sans text-emerald-700">
                     13.8 Days Runway
                   </td>
+                  <td className="py-3 px-4"></td>
                 </tr>
               </tfoot>
             </table>
@@ -573,6 +583,10 @@ export function FuelLogisticsDashboard() {
                     Variance: {disp.varianceTons} t ({disp.variancePct}%)
                   </div>
                 )}
+                <DeleteButton
+                  recordName={`fuel dispatch — "${disp.dispatchNo}" (${disp.vendorName}, ${disp.targetSite})`}
+                  onDelete={() => DemoStore.deleteFuelDispatch(disp.id)}
+                />
               </div>
             </div>
           ))}
