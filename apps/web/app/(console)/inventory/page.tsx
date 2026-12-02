@@ -30,6 +30,7 @@ import {
   DemoBoiler,
   DemoSupplier,
 } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function InventoryConsolePage() {
   const [activeTab, setActiveTab] = useState<"STOCK" | "MOVEMENTS" | "MONTH_END">("STOCK");
@@ -494,6 +495,10 @@ export default function InventoryConsolePage() {
                           >
                             <ArrowUpRight className="w-3.5 h-3.5" />
                           </button>
+                          <DeleteButton
+                            recordName={`inventory item — "${item.name} (${item.sku})"`}
+                            onDelete={() => DemoStore.deleteInventoryItem(item.id)}
+                          />
                         </div>
                       </td>
                     </tr>
@@ -539,6 +544,7 @@ export default function InventoryConsolePage() {
                   <th className="py-3 px-4">Reference Document</th>
                   <th className="py-3 px-4 text-center">Balance After</th>
                   <th className="py-3 px-4">Performed By</th>
+                  <th className="py-3 px-4">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -591,6 +597,13 @@ export default function InventoryConsolePage() {
                     <td className="py-3 px-4 text-gray-600 font-medium">
                       {m.performedBy}
                     </td>
+                    <td className="py-3 px-4">
+                      {/* Deleting a movement removes the record only — it does not reverse the item's stock quantity. */}
+                      <DeleteButton
+                        recordName={`stock movement — "${m.movementNumber}: ${m.itemName}"`}
+                        onDelete={() => DemoStore.deleteStockMovement(m.id)}
+                      />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -641,6 +654,7 @@ export default function InventoryConsolePage() {
                     <th className="py-3 px-3 text-center">Variance (Qty / %)</th>
                     <th className="py-3 px-4">Sign-offs (Supv / Foreman)</th>
                     <th className="py-3 px-4 text-center">Audit Status</th>
+                    <th className="py-3 px-4 text-center">Actions</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
@@ -697,6 +711,12 @@ export default function InventoryConsolePage() {
                           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             {rec.status}
                           </span>
+                        </td>
+                        <td className="py-3 px-4 text-center">
+                          <DeleteButton
+                            recordName={`month-end reconciliation — "${rec.code}: ${rec.month}"`}
+                            onDelete={() => DemoStore.deleteMonthEndReconciliation(rec.id)}
+                          />
                         </td>
                       </tr>
                     );
