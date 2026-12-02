@@ -7,9 +7,9 @@ import {
   MapPin,
   X,
   Edit2,
-  Trash2,
 } from "lucide-react";
 import { DemoStore, DemoWorker, DemoBoiler } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function HRConsolePage() {
   const [staff, setStaff] = useState<DemoWorker[]>([]);
@@ -115,12 +115,6 @@ export default function HRConsolePage() {
 
     setEditModalOpen(false);
     setEditingStaffId(null);
-  };
-
-  const handleDeleteStaff = (id: string, name: string) => {
-    if (confirm(`Remove ${name} from active staff?`)) {
-      DemoStore.deleteStaff(id);
-    }
   };
 
   // KPI counters
@@ -291,13 +285,11 @@ export default function HRConsolePage() {
                         >
                           <Edit2 className="w-3.5 h-3.5" />
                         </button>
-                        <button
-                          onClick={() => handleDeleteStaff(worker.id, worker.name)}
-                          title="Remove staff member"
-                          className="w-8 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 flex items-center justify-center transition-colors"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        <DeleteButton
+                          iconOnly
+                          recordName={`staff member — "${worker.name} (${worker.role})"`}
+                          onDelete={() => DemoStore.deleteStaff(worker.id)}
+                        />
                       </div>
                     </td>
                   </tr>

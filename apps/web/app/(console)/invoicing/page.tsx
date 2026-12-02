@@ -15,6 +15,7 @@ import {
   Receipt,
 } from "lucide-react";
 import { DemoStore, DemoSteamInvoice, DemoBoiler } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 
 export default function InvoicingPage() {
   const [invoices, setInvoices] = useState<DemoSteamInvoice[]>([]);
@@ -276,6 +277,11 @@ export default function InvoicingPage() {
                             <span>Mark Paid</span>
                           </button>
                         )}
+
+                        <DeleteButton
+                          recordName={`invoice — "${inv.invoiceNumber}" (${inv.clientName} — ${inv.siteName}, Rs. ${inv.totalAmount.toLocaleString("en-PK")})`}
+                          onDelete={() => DemoStore.deleteInvoice(inv.id)}
+                        />
                       </div>
                     </td>
                   </tr>
