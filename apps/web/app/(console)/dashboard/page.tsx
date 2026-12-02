@@ -22,6 +22,7 @@ import {
   ArrowRight,
 } from "lucide-react";
 import { DemoStore, DemoBoiler, DemoExpense } from "../../demo-store";
+import DeleteButton from "../_components/DeleteButton";
 import { FuelLogisticsDashboard } from "./fuel-logistics-dashboard";
 
 const QUICK_ACTIONS = [
@@ -864,13 +865,20 @@ export default function DashboardPage() {
                             </div>
                           </div>
 
-                          <div className="text-right shrink-0">
-                            <span className="text-sm font-extrabold text-gray-900">
-                              Rs. {exp.amount.toLocaleString("en-PK")}
-                            </span>
-                            <span className="text-[10px] text-gray-400 block font-mono">
-                              {exp.date}
-                            </span>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <div className="text-right">
+                              <span className="text-sm font-extrabold text-gray-900">
+                                Rs. {exp.amount.toLocaleString("en-PK")}
+                              </span>
+                              <span className="text-[10px] text-gray-400 block font-mono">
+                                {exp.date}
+                              </span>
+                            </div>
+                            <DeleteButton
+                              iconOnly
+                              recordName={`expense — "${exp.description} (${exp.category}), Rs. ${exp.amount.toLocaleString("en-PK")}"`}
+                              onDelete={() => DemoStore.deleteExpense(exp.id)}
+                            />
                           </div>
                         </div>
                       ))}
