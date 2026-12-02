@@ -1,4 +1,9 @@
+"use client";
+
+import { useRouter } from "next/navigation";
+
 export default function LoginPage() {
+  const router = useRouter();
   return (
     <div className="flex min-h-screen items-center justify-center p-4 bg-[var(--bg)] text-[var(--ink)]">
       <div className="max-w-md w-full p-8 bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-panel)] shadow-sm space-y-6">
@@ -7,10 +12,16 @@ export default function LoginPage() {
             Sign in to Stoker
           </h1>
           <p className="text-sm text-[var(--ink-2)] mt-1">
-            Head office and operations login
+            Head office and operations login — demo build, any details work, just press Sign in.
           </p>
         </div>
-        <form className="space-y-4">
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            router.push("/dashboard");
+          }}
+        >
           <div>
             <label className="block text-sm font-medium text-[var(--ink)] mb-1">
               Email
