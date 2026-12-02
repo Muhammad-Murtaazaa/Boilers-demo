@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import Link from "next/link";
 import {
   Search,
   Users,
@@ -15,11 +16,77 @@ import {
   X,
   Fuel,
   Truck,
+  Gauge,
+  Receipt,
+  LifeBuoy,
+  ArrowRight,
 } from "lucide-react";
 import { DemoStore, DemoBoiler, DemoExpense } from "../../demo-store";
 import { FuelLogisticsDashboard } from "./fuel-logistics-dashboard";
 
+const QUICK_ACTIONS = [
+  {
+    href: "/steam",
+    label: "Log Steam Record",
+    desc: "Enter today's steam reading for a boiler",
+    icon: Gauge,
+    classes: "bg-orange-50 text-[#FF6600] border-orange-200",
+  },
+  {
+    href: "/expenses",
+    label: "Add Expense",
+    desc: "Record fuel, chemicals or any running cost",
+    icon: Receipt,
+    classes: "bg-emerald-50 text-emerald-600 border-emerald-200",
+  },
+  {
+    href: "/maintenance",
+    label: "Report Maintenance",
+    desc: "Flag a fault or schedule a repair job",
+    icon: Wrench,
+    classes: "bg-red-50 text-red-500 border-red-200",
+  },
+  {
+    href: "/hr",
+    label: "Add Staff",
+    desc: "Register an operator or assign a shift",
+    icon: Users,
+    classes: "bg-sky-50 text-sky-600 border-sky-200",
+  },
+  {
+    href: "/deliveries",
+    label: "Record Delivery",
+    desc: "Log a biomass fuel truck arrival",
+    icon: Truck,
+    classes: "bg-amber-50 text-amber-600 border-amber-200",
+  },
+];
+
 export default function DashboardPage() {
+  const [showWelcome, setShowWelcome] = useState(false);
+
+  useEffect(() => {
+    const check = () => {
+      try {
+        setShowWelcome(localStorage.getItem("stoker-welcome-dismissed") !== "1");
+      } catch {
+        setShowWelcome(false);
+      }
+    };
+    check();
+    window.addEventListener("stoker:show-welcome", check);
+    return () => window.removeEventListener("stoker:show-welcome", check);
+  }, []);
+
+  const dismissWelcome = () => {
+    try {
+      localStorage.setItem("stoker-welcome-dismissed", "1");
+    } catch {
+      // ignore
+    }
+    setShowWelcome(false);
+  };
+
   const [dashboardView, setDashboardView] = useState<"BOILERS" | "FUEL_LOGISTICS">("BOILERS");
   const [boilers, setBoilers] = useState<DemoBoiler[]>([]);
   const [selectedBoilerId, setSelectedBoilerId] = useState<string>("blr-02"); // default select second card like reference
@@ -119,6 +186,76 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-6">
+      {/* First-visit welcome banner — dismissible, re-openable from Help */}
+      {showWelcome && (
+        <section className="relative bg-[#181B20] text-white rounded-3xl p-5 sm:p-6 shadow-lg overflow-hidden">
+          <button
+            onClick={dismissWelcome}
+            aria-label="Dismiss welcome message"
+            className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
+          >
+            <X className="w-4 h-4" />
+          </button>
+          <h2 className="text-xl sm:text-2xl font-extrabold tracking-tight font-[family-name:var(--font-display)] pr-10">
+            Welcome to Stoker Boilers
+          </h2>
+          <p className="text-sm text-gray-300 mt-1.5 max-w-2xl leading-relaxed">
+            This is where you watch every boiler, log steam and expenses, and keep client
+            sites running. Pick your role from your name at the top right — the menu then
+            shows just your pages. New here? Start with one of these:
+          </p>
+          <div className="flex flex-wrap gap-2.5 mt-4">
+            <Link
+              href="/steam"
+              className="flex items-center gap-2 px-4 min-h-[44px] rounded-full bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <Gauge className="w-4 h-4" /> Log a Steam Record
+            </Link>
+            <Link
+              href="/expenses"
+              className="flex items-center gap-2 px-4 min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <Receipt className="w-4 h-4" /> Add an Expense
+            </Link>
+            <button
+              onClick={() => window.dispatchEvent(new Event("stoker:open-help"))}
+              className="flex items-center gap-2 px-4 min-h-[44px] rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+            >
+              <LifeBuoy className="w-4 h-4" /> Show Me How It Works
+            </button>
+          </div>
+        </section>
+      )}
+
+      {/* Quick Actions — the five things people do most */}
+      <section aria-label="Quick actions">
+        <div className="flex items-baseline justify-between mb-3">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-gray-400">Quick Actions</h2>
+          <span className="text-xs text-gray-400 hidden sm:block">Tap one to get started — no menu hunting</span>
+        </div>
+        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+          {QUICK_ACTIONS.map((a) => {
+            const Icon = a.icon;
+            return (
+              <Link
+                key={a.href}
+                href={a.href}
+                className="group bg-white border border-gray-200 hover:border-[#FF6600] rounded-3xl p-4 shadow-sm hover:shadow-lg transition-all min-h-[112px] flex flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
+              >
+                <span className={`w-11 h-11 rounded-2xl border flex items-center justify-center mb-3 group-hover:scale-105 transition-transform ${a.classes}`}>
+                  <Icon className="w-5 h-5" />
+                </span>
+                <span className="text-sm font-bold text-gray-900 leading-tight flex items-center gap-1">
+                  {a.label}
+                  <ArrowRight className="w-3.5 h-3.5 text-[#FF6600] opacity-0 group-hover:opacity-100 transition-opacity" />
+                </span>
+                <span className="text-xs text-gray-500 mt-1 leading-snug">{a.desc}</span>
+              </Link>
+            );
+          })}
+        </div>
+      </section>
+
       {/* Top View Selector: Boilers Fleet vs Fuel Sourcing & Logistics Dashboard */}
       <div className="flex items-center gap-2 p-1.5 bg-gray-100 rounded-2xl w-fit border border-gray-200/80">
         <button

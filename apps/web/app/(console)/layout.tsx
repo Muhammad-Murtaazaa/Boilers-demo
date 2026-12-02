@@ -29,8 +29,14 @@ import {
   X,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
+  LifeBuoy,
+  ListFilter,
+  AlertTriangle,
 } from "lucide-react";
 import { DemoStore, DemoUserAccount } from "../demo-store";
+import GlobalSearch from "./_components/GlobalSearch";
+import HelpModal from "./_components/HelpModal";
 import { useState, useRef, useEffect } from "react";
 
 type NavItem = { href: string; label: string; icon: React.ElementType };
@@ -76,6 +82,44 @@ const NAV_GROUPS: NavGroup[] = [
 
 const ALL_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
+/** Simple view: only the pages each role actually needs, in plain order.
+ *  Dashboard is always first. Roles not listed here (Super Admin,
+ *  Plant Manager) default to the full view. */
+const ROLE_SIMPLE_MODULES: Record<string, string[]> = {
+  "Site Supervisor": [
+    "/dashboard",
+    "/boilers",
+    "/steam",
+    "/sites",
+    "/deliveries",
+    "/expenses",
+    "/cash",
+    "/maintenance",
+  ],
+  "Boiler Foreman": [
+    "/dashboard",
+    "/boilers",
+    "/steam",
+    "/maintenance",
+    "/inventory",
+    "/lab",
+  ],
+  "Accounts & Finance": [
+    "/dashboard",
+    "/invoicing",
+    "/expenses",
+    "/cash",
+    "/ledgers",
+    "/procurement",
+  ],
+};
+
+const SIMPLE_DEFAULT_ROLES = Object.keys(ROLE_SIMPLE_MODULES);
+const SIMPLE_PREF_KEY = "stoker-simple-view-pref"; // "simple" | "full" once the user toggles manually
+
+const FOCUS_RING =
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600] focus-visible:ring-offset-1 focus-visible:ring-offset-[#181B20]";
+
 export default function ConsoleLayout({
   children,
 }: {
@@ -88,6 +132,10 @@ export default function ConsoleLayout({
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [activeUser, setActiveUser] = useState<DemoUserAccount | null>(null);
   const [allUsers, setAllUsers] = useState<DemoUserAccount[]>([]);
+  const [simpleView, setSimpleView] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   const refreshUser = () => {
@@ -105,6 +153,50 @@ export default function ConsoleLayout({
     setMobileOpen(false);
   }, [pathname]);
 
+  // Simple view: a manual toggle (persisted) wins; otherwise each role's
+  // default applies whenever the active user changes.
+  useEffect(() => {
+    if (!activeUser) return;
+    let pref: string | null = null;
+    try {
+      pref = localStorage.getItem(SIMPLE_PREF_KEY);
+    } catch {
+      pref = null;
+    }
+    if (pref === "simple") setSimpleView(true);
+    else if (pref === "full") setSimpleView(false);
+    else setSimpleView(SIMPLE_DEFAULT_ROLES.includes(activeUser.role));
+  }, [activeUser?.id, activeUser?.role]);
+
+  const toggleSimpleView = () => {
+    setSimpleView((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(SIMPLE_PREF_KEY, next ? "simple" : "full");
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
+
+  // Global shortcuts: Ctrl/Cmd+K opens search; other pages can ask for Help.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((o) => !o);
+      }
+    };
+    const onOpenHelp = () => setHelpOpen(true);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("stoker:open-help", onOpenHelp);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      window.removeEventListener("stoker:open-help", onOpenHelp);
+    };
+  }, []);
+
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
       if (userMenuRef.current && !userMenuRef.current.contains(event.target as Node)) {
@@ -119,8 +211,14 @@ export default function ConsoleLayout({
     pathname === href || pathname.startsWith(href + "/");
 
   const currentItem = ALL_ITEMS.find((i) => isActive(i.href));
+  const currentGroup = NAV_GROUPS.find((g) =>
+    g.items.some((i) => i.href === currentItem?.href)
+  );
 
-  const handleReset = () => {
+  const requestReset = () => setResetConfirmOpen(true);
+
+  const confirmReset = () => {
+    setResetConfirmOpen(false);
     setResetting(true);
     DemoStore.resetStore();
     setTimeout(() => {
@@ -151,48 +249,117 @@ export default function ConsoleLayout({
     }
   };
 
+  const renderNavLink = (item: NavItem, iconOnly: boolean, onNavigate?: () => void) => {
+    const Icon = item.icon;
+    const active = isActive(item.href);
+    return (
+      <li key={item.href}>
+        <Link
+          href={item.href}
+          onClick={onNavigate}
+          title={item.label}
+          aria-label={item.label}
+          aria-current={active ? "page" : undefined}
+          className={`relative flex items-center gap-3 rounded-xl px-3 min-h-[44px] text-sm font-semibold transition-all duration-150 ${FOCUS_RING} ${
+            iconOnly ? "justify-center px-0" : ""
+          } ${
+            active
+              ? "bg-[#FF6600] text-white shadow-[0_6px_16px_rgba(255,102,0,0.35)]"
+              : "text-gray-400 hover:bg-white/[0.06] hover:text-white"
+          }`}
+        >
+          {active && !iconOnly && (
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-1 rounded-r bg-white/90" />
+          )}
+          <Icon className={`w-5 h-5 shrink-0 ${active ? "text-white" : "text-gray-500"}`} />
+          {!iconOnly && <span className="truncate">{item.label}</span>}
+        </Link>
+      </li>
+    );
+  };
+
+  const simpleItems: NavItem[] =
+    simpleView && activeUser
+      ? (ROLE_SIMPLE_MODULES[activeUser.role] || ["/dashboard"])
+          .map((href) => ALL_ITEMS.find((i) => i.href === href))
+          .filter((i): i is NavItem => Boolean(i))
+      : [];
+
   const renderNav = (iconOnly: boolean, onNavigate?: () => void) => (
-    <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-6">
-      {NAV_GROUPS.map((group) => (
-        <div key={group.title}>
+    <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-6" aria-label="Main menu">
+      {simpleView ? (
+        <div>
           {iconOnly ? (
             <div className="mx-2 mb-2 border-t border-white/10" aria-hidden="true" />
           ) : (
-            <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-gray-500">
-              {group.title}
-            </div>
+            <>
+              <div className="px-3 mb-1 text-[10px] font-bold uppercase tracking-[0.14em] text-gray-500">
+                My Pages
+              </div>
+              <p className="px-3 mb-2 text-[11px] leading-snug text-gray-500">
+                Just the pages for your job. Turn off Simple view below to see everything.
+              </p>
+            </>
           )}
           <ul className="space-y-1">
-            {group.items.map((item) => {
-              const Icon = item.icon;
-              const active = isActive(item.href);
-              return (
-                <li key={item.href}>
-                  <Link
-                    href={item.href}
-                    onClick={onNavigate}
-                    title={iconOnly ? item.label : undefined}
-                    aria-current={active ? "page" : undefined}
-                    className={`relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-semibold transition-all duration-150 ${
-                      iconOnly ? "justify-center px-0" : ""
-                    } ${
-                      active
-                        ? "bg-[#FF6600] text-white shadow-[0_6px_16px_rgba(255,102,0,0.35)]"
-                        : "text-gray-400 hover:bg-white/[0.06] hover:text-white"
-                    }`}
-                  >
-                    {active && !iconOnly && (
-                      <span className="absolute left-0 top-1/2 -translate-y-1/2 h-5 w-1 rounded-r bg-white/90" />
-                    )}
-                    <Icon className={`w-[18px] h-[18px] shrink-0 ${active ? "text-white" : "text-gray-500"}`} />
-                    {!iconOnly && <span className="truncate">{item.label}</span>}
-                  </Link>
-                </li>
-              );
-            })}
+            {simpleItems.map((item) => renderNavLink(item, iconOnly, onNavigate))}
           </ul>
         </div>
-      ))}
+      ) : (
+        NAV_GROUPS.map((group) => (
+          <div key={group.title}>
+            {iconOnly ? (
+              <div className="mx-2 mb-2 border-t border-white/10" aria-hidden="true" />
+            ) : (
+              <div className="px-3 mb-2 text-[10px] font-bold uppercase tracking-[0.14em] text-gray-500">
+                {group.title}
+              </div>
+            )}
+            <ul className="space-y-1">
+              {group.items.map((item) => renderNavLink(item, iconOnly, onNavigate))}
+            </ul>
+          </div>
+        ))
+      )}
+
+      {/* Simple view toggle */}
+      <div className="pt-1">
+        {iconOnly ? (
+          <button
+            onClick={toggleSimpleView}
+            title={simpleView ? "Simple view is ON — tap to see all pages" : "Simple view is OFF — tap to show only your job's pages"}
+            aria-label="Toggle simple view"
+            aria-pressed={simpleView}
+            className={`w-full flex items-center justify-center min-h-[44px] rounded-xl text-gray-400 hover:bg-white/[0.06] hover:text-white transition-colors ${FOCUS_RING} ${simpleView ? "bg-white/[0.06] text-[#FF6600]" : ""}`}
+          >
+            <ListFilter className="w-5 h-5 shrink-0" />
+          </button>
+        ) : (
+          <button
+            onClick={toggleSimpleView}
+            aria-pressed={simpleView}
+            className={`w-full flex items-center justify-between gap-3 rounded-xl px-3 min-h-[44px] text-left hover:bg-white/[0.06] transition-colors ${FOCUS_RING}`}
+          >
+            <span className="flex items-center gap-3 min-w-0">
+              <ListFilter className={`w-5 h-5 shrink-0 ${simpleView ? "text-[#FF6600]" : "text-gray-500"}`} />
+              <span className="min-w-0">
+                <span className="block text-sm font-semibold text-gray-200">Simple view</span>
+                <span className="block text-[11px] text-gray-500 truncate">
+                  {simpleView ? "Showing only your job's pages" : "Showing all pages"}
+                </span>
+              </span>
+            </span>
+            <span
+              aria-hidden="true"
+              className={`relative w-10 h-6 rounded-full shrink-0 transition-colors ${simpleView ? "bg-[#FF6600]" : "bg-white/15"}`}
+            >
+              <span
+                className={`absolute top-0.5 w-5 h-5 rounded-full bg-white shadow transition-all ${simpleView ? "left-[18px]" : "left-0.5"}`}
+              />
+            </span>
+          </button>
+        )}
+      </div>
     </nav>
   );
 
@@ -219,17 +386,28 @@ export default function ConsoleLayout({
       <Link
         href="/simulator"
         title="Field App Simulator"
-        className={`flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-semibold text-gray-400 hover:bg-white/[0.06] hover:text-white transition-colors ${iconOnly ? "justify-center px-0" : ""}`}
+        aria-label="Field App Simulator"
+        className={`flex items-center gap-3 rounded-xl px-3 min-h-[44px] text-sm font-semibold text-gray-400 hover:bg-white/[0.06] hover:text-white transition-colors ${FOCUS_RING} ${iconOnly ? "justify-center px-0" : ""}`}
       >
-        <Smartphone className="w-[18px] h-[18px] shrink-0 text-[#FF6600]" />
+        <Smartphone className="w-5 h-5 shrink-0 text-[#FF6600]" />
         {!iconOnly && <span>Field App</span>}
       </Link>
       <button
-        onClick={handleReset}
-        title="Reset All Demo Data"
-        className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-[13px] font-semibold text-gray-400 hover:bg-white/[0.06] hover:text-white transition-colors ${iconOnly ? "justify-center px-0" : ""}`}
+        onClick={() => setHelpOpen(true)}
+        title="Help / Getting Started"
+        aria-label="Help and getting started"
+        className={`w-full flex items-center gap-3 rounded-xl px-3 min-h-[44px] text-sm font-semibold text-gray-400 hover:bg-white/[0.06] hover:text-white transition-colors ${FOCUS_RING} ${iconOnly ? "justify-center px-0" : ""}`}
       >
-        <RefreshCw className={`w-[18px] h-[18px] shrink-0 text-[#FF6600] ${resetting ? "animate-spin" : ""}`} />
+        <LifeBuoy className="w-5 h-5 shrink-0 text-[#FF6600]" />
+        {!iconOnly && <span>Help / Getting Started</span>}
+      </button>
+      <button
+        onClick={requestReset}
+        title="Reset All Demo Data"
+        aria-label="Reset demo data"
+        className={`w-full flex items-center gap-3 rounded-xl px-3 min-h-[44px] text-sm font-semibold text-gray-400 hover:bg-white/[0.06] hover:text-white transition-colors ${FOCUS_RING} ${iconOnly ? "justify-center px-0" : ""}`}
+      >
+        <RefreshCw className={`w-5 h-5 shrink-0 text-[#FF6600] ${resetting ? "animate-spin" : ""}`} />
         {!iconOnly && <span>Reset Demo</span>}
       </button>
       {!iconOnly && activeUser && (
@@ -294,7 +472,7 @@ export default function ConsoleLayout({
           <button
             onClick={() => setMobileOpen(true)}
             aria-label="Open menu"
-            className="md:hidden w-9 h-9 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 shrink-0"
+            className="md:hidden w-11 h-11 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -302,19 +480,50 @@ export default function ConsoleLayout({
             onClick={() => setCollapsed(!collapsed)}
             aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
             title={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-            className="hidden md:flex w-9 h-9 rounded-xl bg-gray-100 hover:bg-gray-200 items-center justify-center text-gray-700 shrink-0"
+            className="hidden md:flex w-9 h-9 rounded-xl bg-gray-100 hover:bg-gray-200 items-center justify-center text-gray-700 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
           >
             {collapsed ? <PanelLeftOpen className="w-[18px] h-[18px]" /> : <PanelLeftClose className="w-[18px] h-[18px]" />}
           </button>
 
-          <div className="min-w-0 flex-1">
-            <h1 className="text-base sm:text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)] truncate">
+          <div className="min-w-0">
+            <nav aria-label="Breadcrumb" className="text-[11px] font-semibold text-gray-400 truncate">
+              {currentGroup ? (
+                <>
+                  <span>{currentGroup.title}</span>
+                  <span className="mx-1 text-gray-300">/</span>
+                  <span className="text-gray-600">{currentItem?.label}</span>
+                </>
+              ) : (
+                <span>Stoker Boilers</span>
+              )}
+            </nav>
+            <h1 className="text-base sm:text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)] truncate leading-tight">
               {currentItem?.label || "Stoker Boilers"}
             </h1>
-            <p className="hidden sm:block text-[11px] text-gray-500 leading-none mt-0.5">
-              Stoker Boilers — Enterprise Steam Operations
-            </p>
           </div>
+
+          {/* Global search */}
+          <button
+            onClick={() => setSearchOpen(true)}
+            aria-label="Search anything"
+            className="flex items-center gap-2 ml-auto min-h-[40px] rounded-full border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-500 px-3 sm:px-4 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
+          >
+            <Search className="w-4 h-4 shrink-0" />
+            <span className="hidden lg:inline text-sm">Search anything…</span>
+            <kbd className="hidden lg:inline text-[10px] font-bold text-gray-400 border border-gray-300 rounded-md px-1.5 py-0.5 bg-white">
+              Ctrl+K
+            </kbd>
+          </button>
+
+          {/* Help */}
+          <button
+            onClick={() => setHelpOpen(true)}
+            aria-label="Help and getting started"
+            className="flex items-center gap-1.5 min-h-[40px] px-3 rounded-full bg-orange-50 hover:bg-orange-100 border border-orange-200 text-[#FF6600] text-sm font-bold transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
+          >
+            <LifeBuoy className="w-4 h-4" />
+            <span className="hidden sm:inline">Help</span>
+          </button>
 
           <Link
             href="/simulator"
@@ -325,9 +534,10 @@ export default function ConsoleLayout({
           </Link>
 
           <button
-            onClick={handleReset}
+            onClick={requestReset}
             title="Reset All Demo Data"
-            className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-full border border-gray-200 transition-colors shrink-0"
+            aria-label="Reset demo data"
+            className="hidden sm:flex items-center gap-1.5 px-3 min-h-[40px] text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-full border border-gray-200 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
           >
             <RefreshCw className={`w-3 h-3 text-[#FF6600] ${resetting ? "animate-spin" : ""}`} />
             <span>Reset Demo</span>
@@ -336,7 +546,7 @@ export default function ConsoleLayout({
           <div className="relative hidden md:block shrink-0">
             <button
               aria-label="Notifications"
-              className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600 transition-colors"
+              className="w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
             >
               <Bell className="w-4 h-4" />
             </button>
@@ -444,6 +654,50 @@ export default function ConsoleLayout({
           <div className="max-w-[1400px] w-full mx-auto p-4 sm:p-6 lg:p-8">{children}</div>
         </main>
       </div>
+
+      {/* Global search (Ctrl+K) */}
+      <GlobalSearch open={searchOpen} onClose={() => setSearchOpen(false)} />
+
+      {/* Help / Getting Started */}
+      <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
+
+      {/* Reset confirmation — many hands use this demo, no instant wipes */}
+      {resetConfirmOpen && (
+        <div className="fixed inset-0 z-[70] flex items-center justify-center px-4" role="dialog" aria-modal="true" aria-label="Confirm reset">
+          <button
+            aria-label="Cancel reset"
+            onClick={() => setResetConfirmOpen(false)}
+            className="absolute inset-0 bg-black/50 backdrop-blur-[2px] cursor-default"
+          />
+          <div className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-gray-200 p-6">
+            <span className="w-12 h-12 rounded-2xl bg-red-50 border border-red-100 flex items-center justify-center text-red-500 mb-4">
+              <AlertTriangle className="w-6 h-6" />
+            </span>
+            <h2 className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)] text-gray-900">
+              Reset all demo data?
+            </h2>
+            <p className="text-sm text-gray-500 mt-2 leading-relaxed">
+              This resets all demo data on this device — boilers, staff, expenses and
+              everything else goes back to how it started. Other people&apos;s devices
+              are not affected.
+            </p>
+            <div className="flex gap-2 mt-6">
+              <button
+                onClick={() => setResetConfirmOpen(false)}
+                className="flex-1 min-h-[44px] px-4 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmReset}
+                className="flex-1 min-h-[44px] px-4 rounded-full bg-red-500 hover:bg-red-600 text-white text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 focus-visible:ring-offset-2"
+              >
+                Yes, reset everything
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

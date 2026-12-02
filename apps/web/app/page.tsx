@@ -130,6 +130,29 @@ export default function Home() {
         </div>
       </div>
 
+      {/* New here strip */}
+      <div className="max-w-6xl w-full mx-auto mb-10">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4 bg-[#181B20] text-white rounded-3xl px-6 py-5 shadow-lg">
+          <div className="flex-1 min-w-0">
+            <div className="font-extrabold text-base font-[family-name:var(--font-display)]">
+              New here? <span className="text-[#FF6600]">Start in 30 seconds.</span>
+            </div>
+            <p className="text-sm text-gray-300 mt-1 leading-relaxed">
+              Open the Dashboard, pick your job from your name at the top right (Foreman,
+              Supervisor, Accounts…) and the menu shows just your pages. Tap
+              <strong className="text-white"> Help / Getting Started</strong> any time — no training needed.
+            </p>
+          </div>
+          <Link
+            href="/dashboard"
+            className="shrink-0 inline-flex items-center gap-2 px-5 py-3 min-h-[44px] rounded-full bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-bold transition-colors"
+          >
+            Open the Dashboard
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+        </div>
+      </div>
+
       {/* Footer */}
       <footer className="max-w-6xl w-full mx-auto flex items-center justify-between text-xs text-gray-400 pt-8 border-t border-gray-200">
         <div>Stoker Boilers • Client Operations Demo</div>
