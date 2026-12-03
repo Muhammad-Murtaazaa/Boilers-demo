@@ -22,6 +22,7 @@ import {
   ChevronDown,
   BookOpen,
   Gauge,
+  BarChart3,
   Settings,
   ShieldCheck,
   Check,
@@ -70,6 +71,7 @@ const NAV_GROUPS: NavGroup[] = [
   {
     title: "Finance",
     items: [
+      { href: "/reports", label: "Reports", icon: BarChart3 },
       { href: "/invoicing", label: "Invoicing", icon: FileText },
       { href: "/expenses", label: "Expenses & Vouchers", icon: Receipt },
       { href: "/cash", label: "Petty Cash", icon: DollarSign },
@@ -89,8 +91,8 @@ const NAV_GROUPS: NavGroup[] = [
 const ALL_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
 /** Simple view: only the pages each role actually needs, in plain order.
- *  Dashboard is always first. Roles not listed here (Super Admin,
- *  Plant Manager) default to the full view. */
+ *  Dashboard is always first. Only Super Admin is not listed here —
+ *  admins default to the full grouped view. */
 const ROLE_SIMPLE_MODULES: Record<string, string[]> = {
   "Site Supervisor": [
     "/dashboard",
@@ -101,6 +103,7 @@ const ROLE_SIMPLE_MODULES: Record<string, string[]> = {
     "/expenses",
     "/cash",
     "/maintenance",
+    "/reports",
   ],
   "Boiler Foreman": [
     "/dashboard",
@@ -112,11 +115,32 @@ const ROLE_SIMPLE_MODULES: Record<string, string[]> = {
   ],
   "Accounts & Finance": [
     "/dashboard",
+    "/reports",
     "/invoicing",
     "/expenses",
     "/cash",
     "/ledgers",
     "/procurement",
+  ],
+  // Plant Managers run the whole plant: their simple list is every page,
+  // in plain order — nothing is hidden from them.
+  "Plant Manager": [
+    "/dashboard",
+    "/boilers",
+    "/steam",
+    "/sites",
+    "/procurement",
+    "/inventory",
+    "/deliveries",
+    "/maintenance",
+    "/reports",
+    "/invoicing",
+    "/expenses",
+    "/cash",
+    "/ledgers",
+    "/hr",
+    "/lab",
+    "/settings",
   ],
 };
 
@@ -450,7 +474,7 @@ export default function ConsoleLayout({
   );
 
   return (
-    <div className="h-screen bg-[#F3F4F7] text-[#111827] flex antialiased overflow-hidden">
+    <div className="app-shell h-screen bg-[#F3F4F7] text-[#111827] flex antialiased overflow-hidden">
       {/* Desktop sidebar */}
       <aside
         className={`hidden md:flex flex-col shrink-0 transition-[width] duration-200 ${collapsed ? "w-[76px]" : "w-[264px]"}`}

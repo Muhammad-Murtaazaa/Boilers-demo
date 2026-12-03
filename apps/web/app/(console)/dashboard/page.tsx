@@ -20,6 +20,7 @@ import {
   Receipt,
   LifeBuoy,
   ArrowRight,
+  BarChart3,
 } from "lucide-react";
 import { DemoStore, DemoBoiler, DemoExpense } from "../../demo-store";
 import DeleteButton from "../_components/DeleteButton";
@@ -60,6 +61,13 @@ const QUICK_ACTIONS = [
     desc: "Log a biomass fuel truck arrival",
     icon: Truck,
     classes: "bg-amber-50 text-amber-600 border-amber-200",
+  },
+  {
+    href: "/reports",
+    label: "View Reports",
+    desc: "See costs, steam and stock in plain words",
+    icon: BarChart3,
+    classes: "bg-violet-50 text-violet-600 border-violet-200",
   },
 ];
 

@@ -26,6 +26,7 @@ const PAGES: { href: string; label: string }[] = [
   { href: "/expenses", label: "Expenses & Vouchers" },
   { href: "/cash", label: "Petty Cash" },
   { href: "/ledgers", label: "Financial Ledgers" },
+  { href: "/reports", label: "Reports & Insights" },
   { href: "/hr", label: "Staff & HR" },
   { href: "/lab", label: "Water Lab" },
   { href: "/settings", label: "System Settings" },

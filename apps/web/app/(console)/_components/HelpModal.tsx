@@ -5,8 +5,8 @@ import { X, Search, MousePointerClick, RotateCcw, LifeBuoy } from "lucide-react"
 const ROLE_GUIDE: { role: string; pages: string }[] = [
   { role: "Boiler Foreman", pages: "Steam Records and Maintenance — log steam, report faults." },
   { role: "Site Supervisor", pages: "Fuel Deliveries, Expenses & Vouchers and Petty Cash — keep your site running day to day." },
-  { role: "Accounts & Finance", pages: "Invoicing, Financial Ledgers and Expenses — bills, payments and the books." },
-  { role: "Plant Manager", pages: "Dashboard first — the whole fleet at a glance, then any module you need." },
+  { role: "Accounts & Finance", pages: "Invoicing, Financial Ledgers, Expenses and Reports — bills, payments, the books, and one-page summaries you can print or send on WhatsApp." },
+  { role: "Plant Manager", pages: "Dashboard first — the whole fleet at a glance — and Reports for the full picture (costs, steam, stock) in plain words." },
   { role: "Super Admin", pages: "Everything, plus System Settings for users and permissions." },
 ];
 

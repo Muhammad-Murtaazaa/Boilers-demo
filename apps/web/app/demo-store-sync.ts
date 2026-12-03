@@ -53,6 +53,7 @@ import {
   INITIAL_FUEL_DISPATCHES,
   INITIAL_JOURNAL_ENTRIES,
   INITIAL_LEDGER_ACCOUNTS,
+  INITIAL_REPORT_SNAPSHOTS,
 } from "./demo-store";
 
 export type SyncStatus = "live" | "syncing" | "offline";
@@ -95,6 +96,7 @@ function syncDefaults(): Record<string, unknown> {
       [STORAGE_KEYS.FUEL_DISPATCHES]: INITIAL_FUEL_DISPATCHES,
       [STORAGE_KEYS.JOURNAL_ENTRIES]: INITIAL_JOURNAL_ENTRIES,
       [STORAGE_KEYS.LEDGER_ACCOUNTS]: INITIAL_LEDGER_ACCOUNTS,
+      [STORAGE_KEYS.REPORT_SNAPSHOTS]: INITIAL_REPORT_SNAPSHOTS,
     };
   }
   return _defaults;

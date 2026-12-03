@@ -351,6 +351,18 @@ export interface DemoJournalEntry {
   timestamp: string;
 }
 
+export interface DemoReportSnapshot {
+  id: string;
+  reportId: string;
+  title: string;
+  period: string;
+  takenAt: string;
+  takenBy: string;
+  summary: string;
+  kpis: Array<{ label: string; value: string }>;
+  rows: Array<Record<string, string>>;
+}
+
 export interface DemoUserAccount {
   id: string;
   name: string;
@@ -2474,6 +2486,8 @@ export const INITIAL_JOURNAL_ENTRIES: DemoJournalEntry[] = [
   },
 ];
 
+export const INITIAL_REPORT_SNAPSHOTS: DemoReportSnapshot[] = [];
+
 export const STORAGE_KEYS = {
   BOILERS: "stoker_demo_boilers_pkr_v1",
   STAFF: "stoker_demo_staff_pkr_v1",
@@ -2498,6 +2512,7 @@ export const STORAGE_KEYS = {
   FUEL_DISPATCHES: "stoker_demo_fuel_dispatches_pkr_v2",
   JOURNAL_ENTRIES: "stoker_demo_journal_entries_pkr_v2",
   LEDGER_ACCOUNTS: "stoker_demo_ledger_accounts_pkr_v2",
+  REPORT_SNAPSHOTS: "stoker_demo_report_snapshots_pkr_v1",
 };
 
 // Set by the shared-sync engine (./demo-store-sync.ts) so resetStore()
@@ -3581,6 +3596,43 @@ export const DemoStore = {
     return newEntry;
   },
 
+  // ===== Reports & Insights: saved snapshots (shared like all data) =====
+  getReportSnapshots(): DemoReportSnapshot[] {
+    if (typeof window === "undefined") return INITIAL_REPORT_SNAPSHOTS;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.REPORT_SNAPSHOTS);
+      if (!saved) {
+        localStorage.setItem(STORAGE_KEYS.REPORT_SNAPSHOTS, JSON.stringify(INITIAL_REPORT_SNAPSHOTS));
+        return INITIAL_REPORT_SNAPSHOTS;
+      }
+      return JSON.parse(saved);
+    } catch {
+      return INITIAL_REPORT_SNAPSHOTS;
+    }
+  },
+
+  addReportSnapshot(snapshot: Omit<DemoReportSnapshot, "id" | "takenAt">): DemoReportSnapshot {
+    const current = this.getReportSnapshots();
+    const newSnapshot: DemoReportSnapshot = {
+      ...snapshot,
+      id: `snap-${Date.now()}`,
+      takenAt: new Date().toISOString(),
+    };
+    const updated = [newSnapshot, ...current];
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEYS.REPORT_SNAPSHOTS, JSON.stringify(updated));
+      this.notify();
+    }
+    return newSnapshot;
+  },
+
+  deleteReportSnapshot(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getReportSnapshots().filter((s) => s.id !== id);
+    localStorage.setItem(STORAGE_KEYS.REPORT_SNAPSHOTS, JSON.stringify(updated));
+    this.notify();
+  },
+
   resetStore(): void {
     if (typeof window === "undefined") return;
     localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(INITIAL_BOILERS));
@@ -3602,6 +3654,7 @@ export const DemoStore = {
     localStorage.setItem(STORAGE_KEYS.MONTH_END, JSON.stringify(INITIAL_MONTH_END));
     localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(INITIAL_USERS));
     localStorage.setItem(STORAGE_KEYS.PERMISSIONS, JSON.stringify(INITIAL_ROLE_PERMISSIONS));
+    localStorage.setItem(STORAGE_KEYS.REPORT_SNAPSHOTS, JSON.stringify(INITIAL_REPORT_SNAPSHOTS));
     localStorage.setItem(STORAGE_KEYS.ACTIVE_USER_ID, INITIAL_USERS[0]?.id || "usr-01");
     this.notify();
     // Propagate the reset to the shared server state (all users/devices).
