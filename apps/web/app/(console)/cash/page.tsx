@@ -1,125 +1,116 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Panel, DataTable, StatusPill, Button, Input } from "@stoker/ui";
 import { Plus, ShieldCheck } from "lucide-react";
 import DeleteButton from "../_components/DeleteButton";
+import { DemoStore, type DemoCashFloat } from "../../demo-store";
+
+// Cash Floats — backed by the shared DemoStore collection. Issuing a float
+// creates its own ledger account and posts Dr Cash Float / Cr Operating
+// Bank to the journal (DemoStore.addCashFloat). Previously this page kept
+// a private hard-coded list, posted nothing, and was lost on reload while
+// its copy claimed the opposite.
+const fmt = (n: number) => `Rs. ${n.toLocaleString("en-PK")}`;
 
 export default function CashConsolePage() {
+  const [floatsList, setFloatsList] = useState<DemoCashFloat[]>([]);
+  const [accountNames, setAccountNames] = useState<Record<string, string>>({});
+  const [siteOptions, setSiteOptions] = useState<string[]>([]);
   const [showIssueModal, setShowIssueModal] = useState(false);
   const [custodian, setCustodian] = useState("Tariq Mahmood");
-  const [amount, setAmount] = useState("1000.00");
-  const [site, setSite] = useState("Riverside Mill (RVR-01)");
+  const [amount, setAmount] = useState("50000");
+  const [site, setSite] = useState("");
+  const [issueError, setIssueError] = useState("");
 
-  const [floatsList, setFloatsList] = useState([
-    {
-      id: "30000000-0000-0000-0000-000000000001",
-      site: "Riverside Mill (RVR-01)",
-      custodian: "Tariq Mahmood (Supervisor)",
-      accountCode: "1020 (Petty Cash - RVR)",
-      issued: "Rs. 150,000",
-      spent: "Rs. 22,500",
-      pending: "Rs. 0",
-      available: "Rs. 127,500",
-      status: "active",
-      lastSettlement: "5 days ago",
-    },
-    {
-      id: "30000000-0000-0000-0000-000000000002",
-      site: "Faisalabad Weaving Complex",
-      custodian: "Ali Asghar (Supervisor)",
-      accountCode: "1021 (Petty Cash - FSD)",
-      issued: "Rs. 300,000",
-      spent: "Rs. 120,000",
-      pending: "Rs. 45,000",
-      available: "Rs. 135,000",
-      status: "active",
-      lastSettlement: "12 days ago",
-    },
-    {
-      id: "30000000-0000-0000-0000-000000000003",
-      site: "Highland Biofuels Plant",
-      custodian: "Gulzar Hussain (Operator)",
-      accountCode: "1022 (Petty Cash - HLD)",
-      issued: "Rs. 75,000",
-      spent: "Rs. 75,000",
-      pending: "Rs. 0",
-      available: "Rs. 0",
-      status: "settling",
-      lastSettlement: "Settling now",
-    },
-  ]);
+  useEffect(() => {
+    const refresh = () => {
+      setFloatsList(DemoStore.getCashFloats());
+      const names: Record<string, string> = {};
+      for (const a of DemoStore.getLedgerAccounts()) names[a.code] = a.name;
+      setAccountNames(names);
+      const sites = Array.from(new Set(DemoStore.getBoilers().map((b) => b.siteName)));
+      setSiteOptions(sites);
+      setSite((prev) => prev || sites[0] || "");
+    };
+    refresh();
+    const unsub = DemoStore.subscribe(refresh);
+    return () => unsub();
+  }, []);
+
+  const available = (f: DemoCashFloat) => f.issuedAmount - f.spentAmount - f.pendingAmount;
 
   const handleIssue = (e: React.FormEvent) => {
     e.preventDefault();
-    const val = parseFloat(amount) || 0;
-    setFloatsList([
-      ...floatsList,
-      {
-        id: crypto.randomUUID(),
-        site,
-        custodian,
-        accountCode: "1023 (New Petty Cash)",
-        issued: `Rs. ${val.toLocaleString("en-PK")}`,
-        spent: "Rs. 0",
-        pending: "Rs. 0",
-        available: `Rs. ${val.toLocaleString("en-PK")}`,
-        status: "active",
-        lastSettlement: "Just now",
-      },
-    ]);
+    const val = parseFloat(amount);
+    if (!Number.isFinite(val) || val <= 0) {
+      setIssueError("Enter a float amount greater than Rs. 0.");
+      return;
+    }
+    const created = DemoStore.addCashFloat({
+      custodianName: custodian.trim(),
+      siteName: site,
+      amount: val,
+    });
+    if (!created) {
+      setIssueError("The float could not be issued. Please try again.");
+      return;
+    }
+    setIssueError("");
     setShowIssueModal(false);
   };
 
   const columns = [
     {
       header: "Site & Custodian",
-      accessor: (row: typeof floatsList[0]) => (
+      accessor: (row: DemoCashFloat) => (
         <div>
-          <div className="font-semibold text-[var(--ink)]">{row.site}</div>
-          <div className="text-xs text-[var(--ink-3)]">{row.custodian}</div>
+          <div className="font-semibold text-[var(--ink)]">{row.siteName}</div>
+          <div className="text-xs text-[var(--ink-3)]">{row.custodianName}</div>
         </div>
       ),
     },
     {
       header: "Account Code",
-      accessor: (row: typeof floatsList[0]) => (
-        <span className="font-mono text-xs text-[var(--ink-2)]">{row.accountCode}</span>
+      accessor: (row: DemoCashFloat) => (
+        <span className="font-mono text-xs text-[var(--ink-2)]">
+          {row.accountCode} ({accountNames[row.accountCode] ?? "Petty Cash Float"})
+        </span>
       ),
     },
     {
       header: "Issued",
-      accessor: (row: typeof floatsList[0]) => (
-        <span className="font-mono text-xs">{row.issued}</span>
+      accessor: (row: DemoCashFloat) => (
+        <span className="font-mono text-xs">{fmt(row.issuedAmount)}</span>
       ),
     },
     {
       header: "Spent (Approved)",
-      accessor: (row: typeof floatsList[0]) => (
-        <span className="font-mono text-xs text-[var(--danger)]">{row.spent}</span>
+      accessor: (row: DemoCashFloat) => (
+        <span className="font-mono text-xs text-[var(--danger)]">{fmt(row.spentAmount)}</span>
       ),
     },
     {
       header: "Derived Available Balance",
-      accessor: (row: typeof floatsList[0]) => (
+      accessor: (row: DemoCashFloat) => (
         <div>
-          <div className="font-mono font-bold text-sm text-[var(--ok)]">{row.available}</div>
-          {row.pending !== "Rs. 0" && (
-            <div className="text-[10px] text-[var(--warning)] font-mono">Pending: {row.pending}</div>
+          <div className="font-mono font-bold text-sm text-[var(--ok)]">{fmt(available(row))}</div>
+          {row.pendingAmount > 0 && (
+            <div className="text-[10px] text-[var(--warning)] font-mono">Pending: {fmt(row.pendingAmount)}</div>
           )}
         </div>
       ),
     },
     {
       header: "Status",
-      accessor: (row: typeof floatsList[0]) => <StatusPill status={row.status} />,
+      accessor: (row: DemoCashFloat) => <StatusPill status={row.status} />,
     },
     {
       header: "Actions",
-      accessor: (row: typeof floatsList[0]) => (
+      accessor: (row: DemoCashFloat) => (
         <DeleteButton
-          recordName={`petty cash float — "${row.site}, ${row.issued}"`}
-          onDelete={() => setFloatsList((prev) => prev.filter((f) => f.id !== row.id))}
+          recordName={`petty cash float — "${row.siteName}, ${fmt(row.issuedAmount)}"`}
+          onDelete={() => DemoStore.deleteCashFloat(row.id)}
         />
       ),
     },
@@ -127,13 +118,13 @@ export default function CashConsolePage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)] font-[family-name:var(--font-display)]">
             Cash Floats & Custodian Balances
           </h1>
           <p className="text-sm text-[var(--ink-3)] mt-1">
-            Petty cash issued to site supervisors, derived dynamically from signed transaction ledger without mutable state.
+            Petty cash issued to site supervisors. Available balance is derived from each float&apos;s issued, spent and pending amounts, and every float is shared live with all users.
           </p>
         </div>
 
@@ -149,9 +140,9 @@ export default function CashConsolePage() {
 
       <div className="p-3 bg-[var(--surface-sunk)] border border-[var(--line)] rounded-[var(--radius-control)] text-xs text-[var(--ink-2)] flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <ShieldCheck className="w-4 h-4 text-[var(--ok)]" />
+          <ShieldCheck className="w-4 h-4 text-[var(--ok)] shrink-0" />
           <span>
-            <strong>Non-Negotiable 3:</strong> Float balances are derived live from <code>cash_float_txns</code>. Double-entry ledger automatically posts <code>Dr Cash Float / Cr Operating Bank</code> on issuance.
+            <strong>How it posts:</strong> Issuing a float creates its own ledger account (next free 102x code) and posts <code>Dr Cash Float / Cr Operating Bank (1010)</code> to the General Journal — check Financial Ledgers to see the entry. Closing a float here removes the custody record; its ledger account and journal history always remain.
           </span>
         </div>
       </div>
@@ -162,10 +153,13 @@ export default function CashConsolePage() {
           data={floatsList}
           keyExtractor={(item) => item.id}
         />
+        {floatsList.length === 0 && (
+          <p className="text-sm text-gray-500 py-4 text-center">No cash floats yet. Issue the first float with the button above.</p>
+        )}
       </Panel>
 
       {showIssueModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) setShowIssueModal(false); }}>
           <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-card)] max-w-lg w-full p-6 space-y-4 shadow-xl">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--line)]">
               <h2 className="text-base font-bold text-[var(--ink)] font-[family-name:var(--font-display)]">
@@ -174,6 +168,7 @@ export default function CashConsolePage() {
               <button
                 onClick={() => setShowIssueModal(false)}
                 className="text-xs text-[var(--ink-3)] hover:text-[var(--ink)]"
+                aria-label="Close"
               >
                 ✕
               </button>
@@ -187,9 +182,9 @@ export default function CashConsolePage() {
                   onChange={(e) => setSite(e.target.value)}
                   className="w-full h-10 px-3 text-sm bg-[var(--surface-sunk)] border border-[var(--line)] rounded-[var(--radius-control)] text-[var(--ink)]"
                 >
-                  <option value="Riverside Mill (RVR-01)">Riverside Mill (RVR-01)</option>
-                  <option value="Highland Biofuels Plant (HLD-02)">Highland Biofuels Plant (HLD-02)</option>
-                  <option value="Faisalabad Weaving Complex (FSD-03)">Faisalabad Weaving Complex (FSD-03)</option>
+                  {siteOptions.map((s) => (
+                    <option key={s} value={s}>{s}</option>
+                  ))}
                 </select>
               </div>
 
@@ -204,10 +199,13 @@ export default function CashConsolePage() {
                 label="Float Amount (PKR / Rs.)"
                 type="number"
                 step="1"
+                min="1"
                 value={amount}
                 onChange={(e) => setAmount(e.target.value)}
                 required
               />
+
+              {issueError && <p className="text-xs font-semibold text-red-600">{issueError}</p>}
 
               <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--line)]">
                 <Button

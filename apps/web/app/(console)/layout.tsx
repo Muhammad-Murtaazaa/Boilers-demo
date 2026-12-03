@@ -38,6 +38,7 @@ import {
 import {
   DemoStore,
   DemoUserAccount,
+  DemoRolePermissions,
   getSyncStatus,
   subscribeSyncStatus,
   SyncStatus,
@@ -89,6 +90,19 @@ const NAV_GROUPS: NavGroup[] = [
 ];
 
 const ALL_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
+
+// Nav href -> Settings permission-matrix module. The matrix's "View" toggle
+// for a module hides that module from the role's sidebar (both views).
+// Super Admin always sees everything; roles with no matrix entry are
+// never restricted.
+const PERMISSION_MODULE_FOR_HREF: Record<string, "boilers" | "steam" | "inventory" | "procurement" | "expenses" | "settings"> = {
+  "/boilers": "boilers",
+  "/steam": "steam",
+  "/inventory": "inventory",
+  "/procurement": "procurement",
+  "/expenses": "expenses",
+  "/settings": "settings",
+};
 
 /** Simple view: only the pages each role actually needs, in plain order.
  *  Dashboard is always first. Only Super Admin is not listed here —
@@ -176,9 +190,21 @@ export default function ConsoleLayout({
     return () => unsub();
   }, []);
 
+  const [rolePermissions, setRolePermissions] = useState<Record<string, DemoRolePermissions>>({});
+
   const refreshUser = () => {
     setActiveUser(DemoStore.getActiveUser());
     setAllUsers(DemoStore.getUserAccounts());
+    setRolePermissions(DemoStore.getRolePermissions());
+  };
+
+  const canSeeItem = (item: NavItem): boolean => {
+    if (!activeUser || activeUser.role === "Super Admin") return true;
+    const mod = PERMISSION_MODULE_FOR_HREF[item.href];
+    if (!mod) return true;
+    const rolePerms = rolePermissions[activeUser.role];
+    if (!rolePerms) return true;
+    return rolePerms[mod]?.view !== false;
   };
 
   useEffect(() => {
@@ -321,6 +347,7 @@ export default function ConsoleLayout({
       ? (ROLE_SIMPLE_MODULES[activeUser.role] || ["/dashboard"])
           .map((href) => ALL_ITEMS.find((i) => i.href === href))
           .filter((i): i is NavItem => Boolean(i))
+          .filter(canSeeItem)
       : [];
 
   const renderNav = (iconOnly: boolean, onNavigate?: () => void) => (
@@ -354,7 +381,7 @@ export default function ConsoleLayout({
               </div>
             )}
             <ul className="space-y-1">
-              {group.items.map((item) => renderNavLink(item, iconOnly, onNavigate))}
+              {group.items.filter(canSeeItem).map((item) => renderNavLink(item, iconOnly, onNavigate))}
             </ul>
           </div>
         ))

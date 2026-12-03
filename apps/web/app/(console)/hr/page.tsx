@@ -137,17 +137,17 @@ export default function HRConsolePage() {
 
         {/* 3 Summary HRM Cards */}
         <div className="grid grid-cols-3 gap-3">
-          <div className="bg-white rounded-2xl p-4 border border-gray-200/80 shadow-xs text-center min-w-[120px]">
+          <div className="bg-white rounded-2xl p-4 border border-gray-200/80 shadow-xs text-center min-w-0">
             <span className="text-[11px] font-medium text-gray-500 block">Total Staff</span>
             <span className="text-xl font-bold text-gray-900 mt-0.5 block">{totalStaff}</span>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 border border-gray-200/80 shadow-xs text-center min-w-[120px]">
+          <div className="bg-white rounded-2xl p-4 border border-gray-200/80 shadow-xs text-center min-w-0">
             <span className="text-[11px] font-medium text-gray-500 block">Active On-Shift</span>
             <span className="text-xl font-bold text-emerald-600 mt-0.5 block">{activeCount}</span>
           </div>
 
-          <div className="bg-white rounded-2xl p-4 border border-gray-200/80 shadow-xs text-center min-w-[120px]">
+          <div className="bg-white rounded-2xl p-4 border border-gray-200/80 shadow-xs text-center min-w-0">
             <span className="text-[11px] font-medium text-gray-500 block">Lead Operators</span>
             <span className="text-xl font-bold text-[#FF6600] mt-0.5 block">{operatorsCount}</span>
           </div>

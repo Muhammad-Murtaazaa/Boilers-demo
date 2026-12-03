@@ -60,6 +60,8 @@ export default function InventoryConsolePage() {
   // Modal 2: Stock In (Receipt)
   const [isStockInModalOpen, setIsStockInModalOpen] = useState(false);
   const [stockInItemId, setStockInItemId] = useState("");
+  const [stockInError, setStockInError] = useState("");
+  const [stockOutError, setStockOutError] = useState("");
   const [stockInQty, setStockInQty] = useState("10");
   const [stockInVendor, setStockInVendor] = useState("");
   const [stockInRef, setStockInRef] = useState("PO-2026-108");
@@ -154,7 +156,7 @@ export default function InventoryConsolePage() {
   const handleStockIn = (e: React.FormEvent) => {
     e.preventDefault();
     const user = DemoStore.getActiveUser();
-    DemoStore.recordStockIn({
+    const movement = DemoStore.recordStockIn({
       itemId: stockInItemId,
       quantity: parseFloat(stockInQty) || 0,
       reference: stockInRef,
@@ -163,6 +165,11 @@ export default function InventoryConsolePage() {
       performedBy: user.name,
       notes: stockInNotes || "Received shipment verified against delivery ticket.",
     });
+    if (!movement) {
+      setStockInError("Stock-in was not recorded — enter a quantity greater than 0 for a valid item.");
+      return;
+    }
+    setStockInError("");
     setIsStockInModalOpen(false);
     setStockInNotes("");
   };
@@ -171,7 +178,8 @@ export default function InventoryConsolePage() {
     e.preventDefault();
     const targetB = boilers.find((b) => b.id === stockOutBoilerId);
     const user = DemoStore.getActiveUser();
-    DemoStore.recordStockOut({
+    const item = inventory.find((i) => i.id === stockOutItemId);
+    const movement = DemoStore.recordStockOut({
       itemId: stockOutItemId,
       quantity: parseFloat(stockOutQty) || 0,
       boilerId: targetB?.id,
@@ -182,6 +190,15 @@ export default function InventoryConsolePage() {
       performedBy: user.name,
       notes: stockOutNotes || "Shift consumption issued to active stoker burner.",
     });
+    if (!movement) {
+      setStockOutError(
+        item
+          ? `Stock-out was not recorded — you can issue at most the ${item.quantity} ${item.unit} on hand for "${item.name}".`
+          : "Stock-out was not recorded — pick an item and enter a quantity greater than 0."
+      );
+      return;
+    }
+    setStockOutError("");
     setIsStockOutModalOpen(false);
     setStockOutNotes("");
   };
@@ -431,6 +448,9 @@ export default function InventoryConsolePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
+                  {filteredItems.length === 0 && (
+                    <div className="py-8 text-center text-sm text-gray-500 col-span-full">No inventory items match your search or category filter. Add an item above, or clear the filters.</div>
+                  )}
                   {filteredItems.map((item) => (
                     <tr key={item.id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="py-3 px-4">
@@ -548,6 +568,9 @@ export default function InventoryConsolePage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
+                {movements.length === 0 && (
+                  <div className="py-8 text-center text-sm text-gray-500">No stock movements recorded yet. Use Stock In / Stock Out to log the first movement.</div>
+                )}
                 {movements.map((m) => (
                   <tr key={m.id} className="hover:bg-gray-50/80 transition-colors">
                     <td className="py-3 px-4">
@@ -658,6 +681,13 @@ export default function InventoryConsolePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
+                  {monthEndList.length === 0 && (
+                    <tr>
+                      <td colSpan={9} className="py-8 px-4 text-center text-sm text-gray-500">
+                        No month-end reconciliations recorded yet. Use &quot;Perform Month-End Stock Count&quot; to record the first one.
+                      </td>
+                    </tr>
+                  )}
                   {monthEndList.map((rec) => {
                     const isWithinTolerance = Math.abs(rec.variancePercentage) <= 2.5;
                     return (
@@ -876,6 +906,7 @@ export default function InventoryConsolePage() {
             </div>
 
             <form onSubmit={handleStockIn} className="space-y-3.5 mt-4">
+              {stockInError && <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{stockInError}</p>}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Select Stock Item</label>
                 <select
@@ -996,6 +1027,7 @@ export default function InventoryConsolePage() {
             </div>
 
             <form onSubmit={handleStockOut} className="space-y-3.5 mt-4">
+              {stockOutError && <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{stockOutError}</p>}
               <div>
                 <label className="block text-xs font-bold text-gray-700 mb-1">Select Stock Item</label>
                 <select

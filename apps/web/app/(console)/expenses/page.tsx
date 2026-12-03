@@ -48,7 +48,8 @@ export default function ExpensesConsolePage() {
   // Modal 1: Quick Log Running Expense
   const [modalOpen, setModalOpen] = useState(false);
   const [targetBoilerId, setTargetBoilerId] = useState("");
-  const [amount, setAmount] = useState("50.00");
+  const [amount, setAmount] = useState("");
+  const [expError, setExpError] = useState("");
   const [category, setCategory] = useState<DemoExpense["category"]>("Biomass Fuel");
   const [description, setDescription] = useState("");
   const [loggedBy, setLoggedBy] = useState("Operations Staff");
@@ -57,7 +58,8 @@ export default function ExpensesConsolePage() {
   const [isVoucherModalOpen, setIsVoucherModalOpen] = useState(false);
   const [vchType, setVchType] = useState<DemoVoucher["type"]>("Payment Voucher");
   const [vchPayee, setVchPayee] = useState("");
-  const [vchAmount, setVchAmount] = useState("500.00");
+  const [vchAmount, setVchAmount] = useState("");
+  const [vchError, setVchError] = useState("");
   const [vchCategory, setVchCategory] = useState("Biomass Fuel");
   const [vchBoilerId, setVchBoilerId] = useState("");
   const [vchPaymentMode, setVchPaymentMode] = useState<DemoVoucher["paymentMode"]>("Bank Transfer");
@@ -121,16 +123,24 @@ export default function ExpensesConsolePage() {
     return matchesSearch && matchesMonth;
   });
 
-  // Totals
-  const totalSpent = expenses.reduce((acc, curr) => acc + curr.amount, 0);
-  const totalVouchersAmount = vouchers.reduce((acc, curr) => acc + curr.amount, 0);
-  const totalSalaryPayroll = salaries.reduce((acc, curr) => acc + curr.netPayable, 0);
+  // Totals — computed over the same filtered lists rendered below, so the
+  // headline always agrees with the rows on screen.
+  const totalSpent = filteredExpenses.reduce((acc, curr) => acc + curr.amount, 0);
+  const totalVouchersAmount = filteredVouchers.reduce((acc, curr) => acc + curr.amount, 0);
+  const totalSalaryPayroll = filteredSalaries.reduce((acc, curr) => acc + curr.netPayable, 0);
+  const expenseCategories = ["All", ...Array.from(new Set(expenses.map((e) => e.category)))];
+  const monthOptions = Array.from(new Set([...vouchers.map((v) => v.month), ...salaries.map((s) => s.month)]));
 
   // Actions
   const handleAddExpense = (e: React.FormEvent) => {
     e.preventDefault();
     const b = boilers.find((item) => item.id === targetBoilerId) || boilers[0];
     if (!b) return;
+    if (!(parseFloat(amount) > 0)) {
+      setExpError("Enter an expense amount greater than Rs. 0.");
+      return;
+    }
+    setExpError("");
 
     DemoStore.addExpense({
       boilerId: b.id,
@@ -150,6 +160,11 @@ export default function ExpensesConsolePage() {
     e.preventDefault();
     const b = boilers.find((item) => item.id === vchBoilerId) || boilers[0];
     const user = DemoStore.getActiveUser();
+    if (!(parseFloat(vchAmount) > 0)) {
+      setVchError("Enter a voucher amount greater than Rs. 0.");
+      return;
+    }
+    setVchError("");
 
     DemoStore.addVoucher({
       date: new Date().toISOString().slice(0, 10),
@@ -174,11 +189,11 @@ export default function ExpensesConsolePage() {
     setVchPayee("");
   };
 
-  const handleDisburseSalary = (salaryId: string, workerName: string, netAmount: number, siteName: string) => {
+  const handleDisburseSalary = (salaryId: string, workerName: string, netAmount: number, siteName: string, month: string) => {
     const user = DemoStore.getActiveUser();
     const vch = DemoStore.addVoucher({
       date: new Date().toISOString().slice(0, 10),
-      month: "October 2026",
+      month,
       type: "Salary Voucher",
       payee: workerName,
       amount: netAmount,
@@ -243,7 +258,7 @@ export default function ExpensesConsolePage() {
             <div className="text-2xl sm:text-3xl font-black text-gray-900 font-mono tracking-tight mt-1">
               Rs. {totalSpent.toLocaleString("en-PK", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
             </div>
-            <div className="text-[11px] text-gray-500 mt-1">{expenses.length} on-site transactions</div>
+            <div className="text-[11px] text-gray-500 mt-1">{filteredExpenses.length} on-site transactions in this view</div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-orange-50 border border-orange-100 flex items-center justify-center text-[#FF6600]">
             <DollarSign className="w-6 h-6" />
@@ -260,7 +275,7 @@ export default function ExpensesConsolePage() {
             </div>
             <div className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>{vouchers.length} Vouchers Issued & Approved</span>
+              <span>{filteredVouchers.length} Vouchers in this view</span>
             </div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
@@ -278,7 +293,7 @@ export default function ExpensesConsolePage() {
             </div>
             <div className="text-[11px] text-purple-600 font-semibold mt-1 flex items-center gap-1">
               <Users className="w-3.5 h-3.5" />
-              <span>{salaries.length} Boiler Station Crew Members</span>
+              <span>{filteredSalaries.length} crew members in this view</span>
             </div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-purple-50 border border-purple-100 flex items-center justify-center text-purple-600">
@@ -344,7 +359,7 @@ export default function ExpensesConsolePage() {
               <span className="text-xs font-bold text-gray-500 uppercase tracking-wider shrink-0 mr-1">
                 Category:
               </span>
-              {["All", "Biomass Fuel", "Water Treatment", "Lubricants & Oils", "Spare Parts", "Crew Allowance"].map(
+              {expenseCategories.map(
                 (c) => (
                   <button
                     key={c}
@@ -389,6 +404,9 @@ export default function ExpensesConsolePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
+                  {filteredExpenses.length === 0 && (
+                    <div className="py-8 text-center text-sm text-gray-500">No expenses match your search or category filter. Log a running expense above, or clear the filters.</div>
+                  )}
                   {filteredExpenses.map((exp) => (
                     <tr key={exp.id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="py-3 px-4">
@@ -436,8 +454,9 @@ export default function ExpensesConsolePage() {
                 className="px-3 py-1.5 text-xs font-medium border border-gray-200 rounded-xl bg-white focus:outline-none focus:border-[#FF6600]"
               >
                 <option value="All">All Billing Periods</option>
-                <option value="October 2026">October 2026</option>
-                <option value="September 2026">September 2026</option>
+                {monthOptions.map((m) => (
+                  <option key={m} value={m}>{m}</option>
+                ))}
               </select>
             </div>
 
@@ -470,6 +489,9 @@ export default function ExpensesConsolePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
+                  {filteredVouchers.length === 0 && (
+                    <div className="py-8 text-center text-sm text-gray-500">No vouchers match your search or month filter. Create a voucher above, or clear the filters.</div>
+                  )}
                   {filteredVouchers.map((vch) => (
                     <tr key={vch.id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="py-3 px-4">
@@ -545,7 +567,7 @@ export default function ExpensesConsolePage() {
             <div className="flex items-center gap-3">
               <span className="text-xs font-bold text-gray-500 uppercase tracking-wider">Payroll Month:</span>
               <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-purple-100 text-purple-700">
-                October 2026 Billing
+                {monthFilter === "All" ? "All Billing Periods" : `${monthFilter} Billing`}
               </span>
             </div>
 
@@ -579,6 +601,9 @@ export default function ExpensesConsolePage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
+                  {filteredSalaries.length === 0 && (
+                    <div className="py-8 text-center text-sm text-gray-500">No salary rows match your search or month filter. Salary rows are created automatically when staff are added in HR.</div>
+                  )}
                   {filteredSalaries.map((sal) => (
                     <tr key={sal.id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="py-3 px-4">
@@ -622,7 +647,7 @@ export default function ExpensesConsolePage() {
                         {sal.status !== "Disbursed" ? (
                           <button
                             onClick={() =>
-                              handleDisburseSalary(sal.id, sal.workerName, sal.netPayable, sal.siteName)
+                              handleDisburseSalary(sal.id, sal.workerName, sal.netPayable, sal.siteName, sal.month)
                             }
                             className="px-2.5 py-1 text-[11px] font-bold text-white bg-purple-600 hover:bg-purple-700 rounded-lg shadow-sm transition-all"
                           >
@@ -679,8 +704,10 @@ export default function ExpensesConsolePage() {
                     value={amount}
                     onChange={(e) => setAmount(e.target.value)}
                     required
+                    min="0.01"
                     className="w-full px-3 py-2 text-xs font-mono font-bold border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                   />
+                  {expError && <p className="text-[11px] font-semibold text-rose-600 mt-1">{expError}</p>}
                 </div>
 
                 <div>
@@ -690,11 +717,9 @@ export default function ExpensesConsolePage() {
                     onChange={(e) => setCategory(e.target.value as any)}
                     className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                   >
-                    <option value="Biomass Fuel">Biomass Fuel</option>
-                    <option value="Water Treatment">Water Treatment</option>
-                    <option value="Lubricants & Oils">Lubricants & Oils</option>
-                    <option value="Spare Parts">Spare Parts</option>
-                    <option value="Crew Allowance">Crew Allowance</option>
+                    {expenseCategories.filter((c) => c !== "All").map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
                     <option value="General Running">General Running</option>
                   </select>
                 </div>
@@ -810,8 +835,10 @@ export default function ExpensesConsolePage() {
                     value={vchAmount}
                     onChange={(e) => setVchAmount(e.target.value)}
                     required
+                    min="0.01"
                     className="w-full px-3 py-2 text-xs font-mono font-bold border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                   />
+                  {vchError && <p className="text-[11px] font-semibold text-rose-600 mt-1">{vchError}</p>}
                 </div>
 
                 <div>

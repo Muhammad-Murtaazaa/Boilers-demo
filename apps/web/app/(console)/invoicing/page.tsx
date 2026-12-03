@@ -28,7 +28,7 @@ export default function InvoicingPage() {
   const [invBoilerId, setInvBoilerId] = useState("");
   const [invPeriod, setInvPeriod] = useState("October 2026");
   const [invTonnage, setInvTonnage] = useState("1250.0");
-  const [invTariff, setInvTariff] = useState("9500");
+  const [invTariff, setInvTariff] = useState("");
   const [invSurcharge, setInvSurcharge] = useState("45000");
   const [invDueDate, setInvDueDate] = useState(new Date().toISOString().slice(0, 10));
 
@@ -90,11 +90,16 @@ export default function InvoicingPage() {
     return matchesFilter && matchesSearch;
   });
 
-  const totalBilled = invoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
-  const totalTonnage = invoices.reduce((sum, inv) => sum + inv.steamTonnage, 0);
-  const outstandingAmount = invoices
+  const totalBilled = filteredInvoices.reduce((sum, inv) => sum + inv.totalAmount, 0);
+  const totalTonnage = filteredInvoices.reduce((sum, inv) => sum + inv.steamTonnage, 0);
+  const outstandingAmount = filteredInvoices
     .filter((inv) => inv.status !== "Paid")
     .reduce((sum, inv) => sum + inv.totalAmount, 0);
+  // Tonnage-weighted average tariff actually charged (was a hard-coded
+  // "Rs. 9,500 / Ton" while the invoices on file charge ~Rs. 11,200).
+  const avgTariff = totalTonnage > 0
+    ? Math.round(filteredInvoices.reduce((s, inv) => s + inv.steamTonnage * inv.tariffPerTon, 0) / totalTonnage)
+    : 0;
 
   return (
     <div className="space-y-6">
@@ -134,8 +139,8 @@ export default function InvoicingPage() {
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-gray-900">${totalBilled.toFixed(2)}</div>
-            <div className="text-[11px] font-medium text-emerald-600 mt-1">Across {invoices.length} industrial contracts</div>
+            <div className="text-2xl font-extrabold text-gray-900">Rs. {totalBilled.toLocaleString("en-PK")}</div>
+            <div className="text-[11px] font-medium text-emerald-600 mt-1">Across {filteredInvoices.length} invoice{filteredInvoices.length === 1 ? "" : "s"} in this view</div>
           </div>
         </div>
 
@@ -160,7 +165,7 @@ export default function InvoicingPage() {
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-rose-600">${outstandingAmount.toFixed(2)}</div>
+            <div className="text-2xl font-extrabold text-rose-600">Rs. {outstandingAmount.toLocaleString("en-PK")}</div>
             <div className="text-[11px] font-medium text-gray-500 mt-1">Pending client reconciliation</div>
           </div>
         </div>
@@ -173,8 +178,8 @@ export default function InvoicingPage() {
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-gray-900">Rs. 9,500 / Ton</div>
-            <div className="text-[11px] font-medium text-gray-500 mt-1">Contract indexed to biomass index</div>
+            <div className="text-2xl font-extrabold text-gray-900">{avgTariff > 0 ? `Rs. ${avgTariff.toLocaleString("en-PK")} / Ton` : "—"}</div>
+            <div className="text-[11px] font-medium text-gray-500 mt-1">Tonnage-weighted average of the invoices in this view</div>
           </div>
         </div>
       </div>
@@ -227,6 +232,13 @@ export default function InvoicingPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
+              {filteredInvoices.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="py-8 px-4 text-center text-sm text-gray-500">
+                    No invoices match your search or status filter. Generate a steam invoice above, or clear the filters.
+                  </td>
+                </tr>
+              )}
               {filteredInvoices.map((inv) => {
                 const statusBadge =
                   inv.status === "Paid"
@@ -473,7 +485,7 @@ export default function InvoicingPage() {
             </div>
 
             {/* Line Items */}
-            <div className="border border-gray-200 rounded-xl overflow-hidden">
+            <div className="border border-gray-200 rounded-xl overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead className="bg-gray-50 text-gray-500 uppercase text-[10px]">
                   <tr>

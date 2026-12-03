@@ -30,4 +30,6 @@ export const SHARED_STATE_KEYS: string[] = [
   "stoker_demo_journal_entries_pkr_v2",
   "stoker_demo_ledger_accounts_pkr_v2",
   "stoker_demo_report_snapshots_pkr_v1",
+  "stoker_demo_cash_floats_pkr_v1",
+  "stoker_demo_operational_settings_pkr_v1",
 ];

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import {
   Boxes,
   Plus,
@@ -65,7 +65,16 @@ export default function SettingsConsolePage() {
   const [userBoilerId, setUserBoilerId] = useState("");
   const [userPhone, setUserPhone] = useState("+92 300 ");
 
+  const generalLoadedRef = useRef(false);
   const refreshData = () => {
+    if (!generalLoadedRef.current) {
+      generalLoadedRef.current = true;
+      const ops = DemoStore.getOperationalSettings();
+      setCurrency(ops.currency);
+      setTolerancePct(String(ops.tolerancePct));
+      setSupervisorThreshold(String(ops.supervisorThreshold));
+      setAutoApproveLimit(String(ops.autoApproveLimit));
+    }
     setCategories(DemoStore.getStockCategories());
     setUnits(DemoStore.getStockUnits());
     setUsers(DemoStore.getUserAccounts());
@@ -507,12 +516,25 @@ export default function SettingsConsolePage() {
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-0.5">
-                Toggle capabilities for each role across fleet boilers, steam records, inventory, procurement, vouchers, and payroll.
+                Toggle capabilities for each role across fleet boilers, steam records, inventory, procurement, vouchers, and payroll. Turning OFF a module&apos;s &quot;View&quot; toggle hides that module from that role&apos;s sidebar immediately (Super Admin always sees everything); the remaining toggles are the recorded policy for the team.
               </p>
             </div>
 
             <button
-              onClick={() => showSavedBadge("Permissions verified and active across all sessions.")}
+              onClick={() => {
+                const roleNames = Object.keys(permissions);
+                let granted = 0;
+                let total = 0;
+                for (const rp of Object.values(permissions)) {
+                  for (const mod of Object.values(rp)) {
+                    for (const v of Object.values(mod)) {
+                      total += 1;
+                      if (v) granted += 1;
+                    }
+                  }
+                }
+                showSavedBadge(`Active policy checked: ${roleNames.length} roles, ${granted} of ${total} capabilities granted. Module View toggles are enforced in every user's sidebar.`);
+              }}
               className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition-all shrink-0"
             >
               <Check className="w-4 h-4 text-emerald-600" />
@@ -764,7 +786,20 @@ export default function SettingsConsolePage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              showSavedBadge("Operational parameters updated.");
+              const tol = parseFloat(tolerancePct);
+              const sup = parseFloat(supervisorThreshold);
+              const auto = parseFloat(autoApproveLimit);
+              if (!Number.isFinite(tol) || tol < 0 || tol > 100 || !Number.isFinite(sup) || sup < 0 || !Number.isFinite(auto) || auto < 0) {
+                showSavedBadge("Not saved — check the values: tolerance must be 0–100% and limits can't be negative.");
+                return;
+              }
+              DemoStore.updateOperationalSettings({
+                currency: currency.trim() || "PKR (Rs.)",
+                tolerancePct: tol,
+                supervisorThreshold: sup,
+                autoApproveLimit: auto,
+              });
+              showSavedBadge("Operational parameters saved — they now apply across the shared demo for everyone.");
             }}
             className="space-y-4"
           >
@@ -791,7 +826,7 @@ export default function SettingsConsolePage() {
                   className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                 />
                 <p className="text-[10px] text-gray-400 mt-0.5">
-                  Truck deliveries exceeding this shortfall trigger dispute status.
+                  Truck deliveries exceeding this shortfall trigger dispute status when the delivery is confirmed (Deliveries page and Field app). This value is saved and shared.
                 </p>
               </div>
 

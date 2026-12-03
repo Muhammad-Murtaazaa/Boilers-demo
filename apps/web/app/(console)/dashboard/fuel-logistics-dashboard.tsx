@@ -37,6 +37,7 @@ export function FuelLogisticsDashboard() {
   const [dispatches, setDispatches] = useState<DemoFuelDispatch[]>([]);
   const [boilers, setBoilers] = useState<DemoBoiler[]>([]);
   const [monthEndList, setMonthEndList] = useState<DemoMonthEndReconciliation[]>([]);
+  const [steamFuelRatio, setSteamFuelRatio] = useState<number | null>(null);
   const [selectedSiteFilter, setSelectedSiteFilter] = useState<string>("All");
   const [selectedVendorFilter, setSelectedVendorFilter] = useState<string>("All");
 
@@ -45,6 +46,10 @@ export function FuelLogisticsDashboard() {
     setDispatches(DemoStore.getFuelDispatches());
     setBoilers(DemoStore.getBoilers());
     setMonthEndList(DemoStore.getMonthEndReconciliations());
+    const steam = DemoStore.getSteamRecords();
+    const steamTons = steam.reduce((s, r) => s + r.steamGeneratedTons, 0);
+    const fuelTons = steam.reduce((s, r) => s + r.fuelConsumedTons, 0);
+    setSteamFuelRatio(fuelTons > 0 ? steamTons / fuelTons : null);
   };
 
   useEffect(() => {
@@ -60,24 +65,46 @@ export function FuelLogisticsDashboard() {
     return matchesSite && matchesVendor;
   });
 
-  // KPI Calculations
-  const totalDispatchedTons = dispatches.reduce((acc, curr) => acc + curr.dispatchedTons, 0);
-  const totalReceivedTons = dispatches.reduce((acc, curr) => acc + curr.receivedTons, 0);
-  const totalFuelSpendPkr = dispatches.reduce((acc, curr) => acc + curr.totalCostPkr, 0);
-  const totalVarianceTons = dispatches.reduce((acc, curr) => acc + curr.varianceTons, 0);
-  const avgShortfallPct = totalDispatchedTons > 0 ? ((Math.abs(totalVarianceTons) / totalDispatchedTons) * 100).toFixed(2) : "0.00";
+  // KPI Calculations — dispatch figures follow the site/vendor filters below;
+  // spend and shortfall are computed over DELIVERED loads only (an in-transit
+  // load has received 0 t, so pricing it as "spent" or counting its full
+  // tonnage as shortfall — the old code did both — fabricates the numbers).
+  const totalDispatchedTons = filteredDispatches.reduce((acc, curr) => acc + curr.dispatchedTons, 0);
+  const deliveredDispatches = filteredDispatches.filter((d) => d.status !== "In Transit" && d.status !== "Dispatched");
+  const totalReceivedTons = deliveredDispatches.reduce((acc, curr) => acc + curr.receivedTons, 0);
+  const totalFuelSpendPkr = deliveredDispatches.reduce((acc, curr) => acc + curr.totalCostPkr, 0);
+  const inTransitSpendPkr = filteredDispatches
+    .filter((d) => d.status === "In Transit" || d.status === "Dispatched")
+    .reduce((acc, curr) => acc + curr.totalCostPkr, 0);
+  const deliveredDispatchedTons = deliveredDispatches.reduce((acc, curr) => acc + curr.dispatchedTons, 0);
+  const totalVarianceTons = deliveredDispatches.reduce((acc, curr) => acc + curr.varianceTons, 0);
+  const avgShortfallPct = deliveredDispatchedTons > 0 ? ((Math.abs(totalVarianceTons) / deliveredDispatchedTons) * 100).toFixed(2) : "0.00";
+  const distinctTargetSites = new Set(dispatches.map((d) => d.targetSite)).size;
 
-  // Total Month-End Closing Stock
-  const totalClosingStockTons = monthEndList.reduce((acc, curr) => acc + curr.physicalDipStock, 0);
-  const totalOpeningStockTons = monthEndList.reduce((acc, curr) => acc + curr.openingStock, 0);
-  const totalBurnedTons = monthEndList.reduce((acc, curr) => acc + curr.consumedStock, 0);
+  // Month-end figures use ONE audit period: the month with the most site
+  // reconciliations. Summing every record mixed two periods and counted
+  // Apex Textile twice, which produced a negative "computed closing stock".
+  const monthCounts = new Map<string, number>();
+  for (const m of monthEndList) monthCounts.set(m.month, (monthCounts.get(m.month) ?? 0) + 1);
+  const auditMonth = Array.from(monthCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
+  const periodRecords = monthEndList.filter((m) => m.month === auditMonth);
+  const totalClosingStockTons = periodRecords.reduce((acc, curr) => acc + curr.physicalDipStock, 0);
+  const totalOpeningStockTons = periodRecords.reduce((acc, curr) => acc + curr.openingStock, 0);
+  const totalMonthEndReceivedTons = periodRecords.reduce((acc, curr) => acc + curr.receivedStock, 0);
+  const totalBurnedTons = periodRecords.reduce((acc, curr) => acc + curr.consumedStock, 0);
+  const totalBookClosingTons = periodRecords.reduce((acc, curr) => acc + curr.bookClosingStock, 0);
+  const totalVarianceQty = periodRecords.reduce((acc, curr) => acc + curr.varianceQuantity, 0);
+  const overallVariancePct = totalBookClosingTons > 0 ? ((totalVarianceQty / totalBookClosingTons) * 100).toFixed(2) : "0.00";
+  const autonomyDaysFleet = totalBurnedTons > 0 ? totalClosingStockTons / (totalBurnedTons / 30) : 0;
 
   // Group Dispatches by Vendor
   const vendorBreakdown = suppliers.map((sup) => {
     const vendorDispatches = dispatches.filter((d) => d.vendorName === sup.name);
     const tons = vendorDispatches.reduce((s, d) => s + d.dispatchedTons, 0);
-    const spend = vendorDispatches.reduce((s, d) => s + d.totalCostPkr, 0);
-    const avgRate = tons > 0 ? Math.round(spend / tons) : 0;
+    const delivered = vendorDispatches.filter((d) => d.status !== "In Transit" && d.status !== "Dispatched");
+    const receivedTons = delivered.reduce((s, d) => s + d.receivedTons, 0);
+    const spend = delivered.reduce((s, d) => s + d.totalCostPkr, 0);
+    const avgRate = receivedTons > 0 ? Math.round(spend / receivedTons) : 0;
     const sharePct = totalDispatchedTons > 0 ? ((tons / totalDispatchedTons) * 100).toFixed(1) : "0";
     return {
       supplier: sup,
@@ -89,32 +116,25 @@ export function FuelLogisticsDashboard() {
     };
   });
 
-  // Group Dispatches by Site
-  const siteNames = [
-    { name: "Riverside Mill (RVR-01)", boilerModel: "Thermax SteamMax 5T", supervisor: "Tariq Mahmood", foreman: "Mian Rashid", phone: "+92 300 8472911" },
-    { name: "Faisalabad Weaving Complex (FSD-02)", boilerModel: "Volta Steam G-5000", supervisor: "Ali Asghar", foreman: "Haji Mohammad Rafiq", phone: "+92 321 6654321" },
-    { name: "Highland Biofuels Plant (HLD-03)", boilerModel: "Babcock Wanson B-300", supervisor: "Shahid Latif", foreman: "Ustad Akram", phone: "+92 333 4455667" },
-    { name: "Prime Cotton Spinning Mills (PCM-04)", boilerModel: "Cleaver-Brooks CB-200", supervisor: "Junaid Iqbal", foreman: "Babar Azam", phone: "+92 301 7788990" },
-  ];
-
-  const siteBreakdown = siteNames.map((site) => {
-    const siteDispatches = dispatches.filter((d) => d.targetSite.includes(site.name.split(" ")[0] || ""));
-    const dispatched = siteDispatches.reduce((s, d) => s + d.dispatchedTons, 0);
-    const received = siteDispatches.reduce((s, d) => s + d.receivedTons, 0);
-    const monthRecord = monthEndList.find((m) => m.siteName.includes(site.name.split(" ")[0] || ""));
-    const currentStock = monthRecord ? monthRecord.physicalDipStock : 35.0;
-    const burned = monthRecord ? monthRecord.consumedStock : (received * 0.92);
-    const autonomyDays = (currentStock / 3.2).toFixed(1); // avg daily burn ~3.2t
-
+  // Site breakdown — derived from the audit month's reconciliation records
+  // joined to the real fleet/staff. The old version hard-coded 4 legacy
+  // depot names with fabricated fallbacks (35.0 t stock, burned = received
+  // x 0.92, autonomy = stock / 3.2) for any site without a record.
+  const staffList = DemoStore.getStaff();
+  const siteBreakdown = periodRecords.map((me) => {
+    const boiler = boilers.find((b) => b.siteName === me.siteName);
+    const supervisor = staffList.find((s) => s.assignedSite === me.siteName && s.role === "Shift Supervisor");
+    const autonomyDays = me.consumedStock > 0 ? me.physicalDipStock / (me.consumedStock / 30) : 0;
     return {
-      ...site,
-      dispatched,
-      received,
-      burned: Math.round(burned),
-      currentStock,
-      autonomyDays,
-      dispatchesCount: siteDispatches.length,
-      primaryFuel: siteDispatches[0]?.fuelType || "Biomass Pellets",
+      name: me.siteName,
+      boilerModel: me.boilerModel,
+      supervisor: supervisor?.name ?? "Not assigned in HR",
+      foreman: boiler?.leadOperatorName ?? "—",
+      received: me.receivedStock,
+      burned: me.consumedStock,
+      currentStock: me.physicalDipStock,
+      autonomyDays: autonomyDays.toFixed(1),
+      primaryFuel: me.fuelType,
     };
   });
 
@@ -132,7 +152,7 @@ export function FuelLogisticsDashboard() {
               {totalDispatchedTons.toFixed(1)} <span className="text-sm font-semibold text-gray-500">Tonnes</span>
             </div>
             <div className="text-[11px] font-mono text-emerald-700 font-bold mt-0.5">
-              Rs. {totalFuelSpendPkr.toLocaleString("en-PK")} spent
+              Rs. {totalFuelSpendPkr.toLocaleString("en-PK")} for delivered fuel{inTransitSpendPkr > 0 ? ` · Rs. ${inTransitSpendPkr.toLocaleString("en-PK")} in transit` : ""}
             </div>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-orange-50 border border-orange-100 flex items-center justify-center text-[#FF6600]">
@@ -150,7 +170,7 @@ export function FuelLogisticsDashboard() {
               {totalReceivedTons.toFixed(1)} <span className="text-sm font-semibold text-gray-500">Tonnes</span>
             </div>
             <div className="text-[11px] text-gray-500 mt-0.5">
-              Across 4 central site silo depots
+              Across {distinctTargetSites} delivery destinations · {avgShortfallPct}% avg shortfall on delivered loads
             </div>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-blue-50 border border-blue-100 flex items-center justify-center text-blue-600">
@@ -162,14 +182,14 @@ export function FuelLogisticsDashboard() {
         <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm flex items-center justify-between">
           <div>
             <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Total Fuel Burned
+              Total Fuel Burned ({auditMonth} Reconciliation)
             </div>
             <div className="text-2xl font-black text-gray-900 font-mono tracking-tight mt-1">
               {totalBurnedTons.toFixed(1)} <span className="text-sm font-semibold text-gray-500">Tonnes</span>
             </div>
             <div className="text-[11px] text-orange-600 font-bold mt-0.5 flex items-center gap-1">
               <Flame className="w-3.5 h-3.5" />
-              <span>5.82 kg Steam / kg Fuel</span>
+              <span>{steamFuelRatio !== null ? `${steamFuelRatio.toFixed(2)} kg Steam / kg Fuel (from steam logs)` : "Efficiency unavailable — no steam logs"}</span>
             </div>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
@@ -188,7 +208,7 @@ export function FuelLogisticsDashboard() {
             </div>
             <div className="text-[11px] text-emerald-700 font-bold mt-0.5 flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>13.8 Days Autonomy Runway</span>
+              <span>{autonomyDaysFleet.toFixed(1)} Days Autonomy at {auditMonth}&apos;s average burn</span>
             </div>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
@@ -300,19 +320,19 @@ export function FuelLogisticsDashboard() {
               </h2>
             </div>
             <p className="text-xs text-gray-500 mt-0.5">
-              Live tracking of biomass tonnage dispatched, received at site weighbridges, and burned in boiler units
+              Per the {auditMonth} month-end reconciliation: tonnage received at each site, burned in its boilers, and the physical silo dip at period end
             </p>
           </div>
 
           <span className="text-xs font-bold text-gray-400">
-            4 Active Industrial Sites
+            {siteBreakdown.length} Sites Reconciled · {auditMonth}
           </span>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {siteBreakdown.map((sb, idx) => (
+          {siteBreakdown.map((sb) => (
             <div
-              key={idx}
+              key={sb.name}
               className="bg-gray-50/70 rounded-2xl border border-gray-200/90 p-5 space-y-4 hover:shadow-sm transition-all"
             >
               {/* Site Header */}
@@ -341,21 +361,21 @@ export function FuelLogisticsDashboard() {
                 </div>
               </div>
 
-              {/* 3 Metric Pills */}
+              {/* Metric Pills — all from the site's reconciliation record */}
               <div className="grid grid-cols-3 gap-2 text-center font-mono text-xs">
                 <div className="bg-white p-2.5 rounded-xl border border-gray-200/70">
-                  <span className="text-[10px] font-sans font-medium text-gray-400 block">Sent / Dispatched</span>
-                  <span className="font-black text-gray-900 text-sm mt-0.5 block">{sb.dispatched.toFixed(1)} t</span>
-                </div>
-
-                <div className="bg-white p-2.5 rounded-xl border border-gray-200/70">
-                  <span className="text-[10px] font-sans font-medium text-gray-400 block">Weighbridge Received</span>
+                  <span className="text-[10px] font-sans font-medium text-gray-400 block">Received ({auditMonth})</span>
                   <span className="font-black text-emerald-700 text-sm mt-0.5 block">{sb.received.toFixed(1)} t</span>
                 </div>
 
                 <div className="bg-white p-2.5 rounded-xl border border-gray-200/70">
                   <span className="text-[10px] font-sans font-medium text-gray-400 block">Total Burned</span>
-                  <span className="font-black text-orange-600 text-sm mt-0.5 block">{sb.burned} t</span>
+                  <span className="font-black text-orange-600 text-sm mt-0.5 block">{sb.burned.toFixed(1)} t</span>
+                </div>
+
+                <div className="bg-white p-2.5 rounded-xl border border-gray-200/70">
+                  <span className="text-[10px] font-sans font-medium text-gray-400 block">Silo Dip (Physical)</span>
+                  <span className="font-black text-blue-700 text-sm mt-0.5 block">{sb.currentStock.toFixed(1)} t</span>
                 </div>
               </div>
 
@@ -375,7 +395,7 @@ export function FuelLogisticsDashboard() {
 
               <div className="flex items-center justify-between text-[11px] text-gray-400 pt-1">
                 <span>Primary Fuel: <strong className="text-gray-700 font-medium">{sb.primaryFuel}</strong></span>
-                <span>{sb.dispatchesCount} Truck Delivery Slips</span>
+                <span>Per month-end reconciliation</span>
               </div>
             </div>
           ))}
@@ -401,7 +421,7 @@ export function FuelLogisticsDashboard() {
 
           <div className="flex items-center gap-2">
             <span className="text-xs font-bold px-3 py-1 bg-emerald-50 text-emerald-700 rounded-full border border-emerald-200">
-              Audit Period: October 2026
+              Audit Period: {auditMonth}
             </span>
           </div>
         </div>
@@ -418,13 +438,13 @@ export function FuelLogisticsDashboard() {
                   <th className="py-3 px-4 text-center">Burned / Consumed</th>
                   <th className="py-3 px-4 text-center">Book Ending Stock</th>
                   <th className="py-3 px-4 text-center">Physical Silo Dip</th>
-                  <th className="py-3 px-4 text-center">Variance (kg / %)</th>
+                  <th className="py-3 px-4 text-center">Variance (Tonnes / %)</th>
                   <th className="py-3 px-4 text-center">Reserve Runway</th>
                   <th className="py-3 px-4 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 font-mono text-[11px]">
-                {monthEndList.map((me) => (
+                {periodRecords.map((me) => (
                   <tr key={me.id} className="hover:bg-gray-50/80 transition-colors">
                     <td className="py-3 px-4 font-sans">
                       <div className="font-bold text-gray-900">{me.siteName}</div>
@@ -461,12 +481,12 @@ export function FuelLogisticsDashboard() {
                           ? "bg-emerald-50 text-emerald-700 border border-emerald-200"
                           : "bg-amber-50 text-amber-700 border border-amber-200"
                       }`}>
-                        {me.varianceQuantity > 0 ? `+${me.varianceQuantity}` : me.varianceQuantity} kg ({me.variancePercentage}%)
+                        {me.varianceQuantity > 0 ? `+${me.varianceQuantity}` : me.varianceQuantity} t ({me.variancePercentage}%)
                       </span>
                     </td>
 
                     <td className="py-3 px-4 text-center font-sans font-bold text-emerald-700">
-                      {(me.physicalDipStock / 3.2).toFixed(1)} Days
+                      {me.consumedStock > 0 ? (me.physicalDipStock / (me.consumedStock / 30)).toFixed(1) : "—"} Days
                     </td>
 
                     <td className="py-3 px-4 text-right font-sans">
@@ -482,19 +502,19 @@ export function FuelLogisticsDashboard() {
                 <tr>
                   <td colSpan={2} className="py-3 px-4 font-sans uppercase text-gray-800">Fleet Totals:</td>
                   <td className="py-3 px-4 text-center">{totalOpeningStockTons.toFixed(1)} Tonnes</td>
-                  <td className="py-3 px-4 text-center text-emerald-700">+{totalReceivedTons.toFixed(1)} Tonnes</td>
+                  <td className="py-3 px-4 text-center text-emerald-700">+{totalMonthEndReceivedTons.toFixed(1)} Tonnes</td>
                   <td className="py-3 px-4 text-center text-orange-600">-{totalBurnedTons.toFixed(1)} Tonnes</td>
                   <td className="py-3 px-4 text-center bg-gray-100 text-gray-900">
-                    {(totalOpeningStockTons + totalReceivedTons - totalBurnedTons).toFixed(1)} Tonnes
+                    {(totalOpeningStockTons + totalMonthEndReceivedTons - totalBurnedTons).toFixed(1)} Tonnes
                   </td>
                   <td className="py-3 px-4 text-center bg-blue-100 text-blue-900">
                     {totalClosingStockTons.toFixed(1)} Tonnes
                   </td>
                   <td className="py-3 px-4 text-center text-emerald-700">
-                    -1.2% Overall
+                    {overallVariancePct}% Overall
                   </td>
                   <td className="py-3 px-4 text-center font-sans text-emerald-700">
-                    13.8 Days Runway
+                    {autonomyDaysFleet.toFixed(1)} Days Runway
                   </td>
                   <td className="py-3 px-4"></td>
                 </tr>
@@ -525,15 +545,22 @@ export function FuelLogisticsDashboard() {
               className="px-2.5 py-1 text-xs font-semibold border border-gray-200 rounded-xl bg-white focus:outline-none"
             >
               <option value="All">All Sites</option>
-              <option value="Riverside">Riverside Mill</option>
-              <option value="Faisalabad">Faisalabad Complex</option>
-              <option value="Highland">Highland Biofuels</option>
-              <option value="Prime Cotton">Prime Cotton</option>
+              {Array.from(new Set(dispatches.map((d) => d.targetSite))).map((site) => {
+                const token = site.split(" ")[0] ?? site;
+                return (
+                  <option key={site} value={token}>
+                    {site.split("(")[0]?.trim()}
+                  </option>
+                );
+              })}
             </select>
           </div>
         </div>
 
         <div className="divide-y divide-gray-100">
+          {filteredDispatches.length === 0 && (
+            <p className="text-sm text-gray-500 py-6 text-center">No fuel dispatches match the current filters.</p>
+          )}
           {filteredDispatches.map((disp) => (
             <div
               key={disp.id}

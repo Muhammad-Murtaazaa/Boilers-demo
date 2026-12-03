@@ -29,6 +29,7 @@ export default function MaintenancePage() {
 
   // New Work Order Modal
   const [isWoModalOpen, setIsWoModalOpen] = useState(false);
+  const [certBoiler, setCertBoiler] = useState<DemoBoiler | null>(null);
   const [woBoilerId, setWoBoilerId] = useState("");
   const [woTitle, setWoTitle] = useState("");
   const [woCategory, setWoCategory] = useState<DemoWorkOrder["category"]>("Preventive");
@@ -127,6 +128,15 @@ export default function MaintenancePage() {
   const activeWoCount = workOrders.filter((w) => w.status !== "Completed").length;
   const emergencyCount = workOrders.filter((w) => w.priority === "Emergency" && w.status !== "Completed").length;
   const totalCost = workOrders.reduce((sum, w) => sum + (w.estimatedCost || 0), 0);
+  // Honest derived KPIs (the cards previously showed literal "99.4%" uptime
+  // and "3.4 hrs" MTTR that no data backed).
+  const operationalShare = boilers.length
+    ? Math.round((boilers.filter((b) => b.status === "operational").length / boilers.length) * 100)
+    : 0;
+  const completedWos = workOrders.filter((w) => w.status === "Completed");
+  const avgDowntime = completedWos.length
+    ? completedWos.reduce((s, w) => s + (w.downtimeHours || 0), 0) / completedWos.length
+    : null;
 
   return (
     <div className="space-y-6">
@@ -185,43 +195,43 @@ export default function MaintenancePage() {
 
         <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Fleet Uptime</span>
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Boilers Operational Now</span>
             <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <TrendingUp className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-gray-900">99.4%</div>
+            <div className="text-2xl font-extrabold text-gray-900">{operationalShare}%</div>
             <div className="flex items-center gap-1 text-[11px] font-medium text-emerald-600 mt-1">
               <CheckCircle2 className="w-3 h-3" />
-              <span>+0.3% vs target SLA</span>
+              <span>{boilers.filter((b) => b.status === "operational").length} of {boilers.length} boilers running</span>
             </div>
           </div>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">MTTR (Avg Repair)</span>
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Avg Downtime (Completed Jobs)</span>
             <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
               <Clock className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-gray-900">3.4 hrs</div>
-            <div className="text-[11px] font-medium text-gray-500 mt-1">Industry benchmark: 4.8 hrs</div>
+            <div className="text-2xl font-extrabold text-gray-900">{avgDowntime !== null ? `${avgDowntime.toFixed(1)} hrs` : "—"}</div>
+            <div className="text-[11px] font-medium text-gray-500 mt-1">Across {completedWos.length} completed work order{completedWos.length === 1 ? "" : "s"}</div>
           </div>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Maintenance Spend MTD</span>
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Work Order Estimated Cost</span>
             <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
               <FileText className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-gray-900">${totalCost.toFixed(2)}</div>
-            <div className="text-[11px] font-medium text-gray-500 mt-1">Parts & specialist contractor costs</div>
+            <div className="text-2xl font-extrabold text-gray-900">Rs. {totalCost.toLocaleString("en-PK")}</div>
+            <div className="text-[11px] font-medium text-gray-500 mt-1">Estimated cost across all work orders on file</div>
           </div>
         </div>
       </div>
@@ -496,25 +506,25 @@ export default function MaintenancePage() {
                   <div className="grid grid-cols-2 gap-2 text-xs text-gray-600 bg-gray-50 p-3 rounded-xl">
                     <div>
                       <div className="text-[10px] text-gray-400 font-medium">Design Pressure</div>
-                      <div className="font-bold text-gray-900">16.0 Bar (Hydro 24 Bar)</div>
+                      <div className="font-bold text-gray-900">{b.designPressureBar ? `${b.designPressureBar.toFixed(1)} Bar (Hydro ${b.hydroTestPressureBar?.toFixed(1)} Bar)` : "Not recorded"}</div>
                     </div>
                     <div>
                       <div className="text-[10px] text-gray-400 font-medium">Inspectorate Seal</div>
-                      <div className="font-bold text-gray-900">IBR-PK-2026-904</div>
+                      <div className="font-bold text-gray-900">{b.inspectorateSeal ?? "Not recorded"}</div>
                     </div>
                     <div className="mt-1">
                       <div className="text-[10px] text-gray-400 font-medium">Last Hydro Test</div>
-                      <div className="font-medium text-gray-900">{b.installationDate}</div>
+                      <div className="font-medium text-gray-900">{b.lastHydroTestDate ?? "Not recorded"}</div>
                     </div>
                     <div className="mt-1">
                       <div className="text-[10px] text-gray-400 font-medium">Annual Inspection Due</div>
-                      <div className="font-bold text-orange-600">Nov 2026</div>
+                      <div className="font-bold text-orange-600">{b.nextInspectionDue ?? "Not recorded"}</div>
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between pt-1 text-xs">
                     <span className="text-gray-500">Facility: {b.siteName}</span>
-                    <button className="text-[#FF6600] font-bold hover:underline flex items-center gap-1">
+                    <button onClick={() => setCertBoiler(b)} className="text-[#FF6600] font-bold hover:underline flex items-center gap-1">
                       <span>View Certificate</span>
                       <ArrowUpRight className="w-3.5 h-3.5" />
                     </button>
@@ -525,6 +535,34 @@ export default function MaintenancePage() {
           </div>
         )}
       </div>
+
+      {/* Modal: Certificate Viewer — shows the boiler's own recorded cert data */}
+      {certBoiler && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm"
+          onClick={(e) => { if (e.target === e.currentTarget) setCertBoiler(null); }}
+        >
+          <div className="bg-white w-full max-w-md rounded-3xl shadow-2xl border border-gray-100 p-6 space-y-4">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <div>
+                <h2 className="text-lg font-bold text-gray-900">IBR Hydrostatic Certificate</h2>
+                <p className="text-xs text-gray-500">{certBoiler.model} · {certBoiler.code} · {certBoiler.siteName}</p>
+              </div>
+              <button onClick={() => setCertBoiler(null)} className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-3 text-sm">
+              <div className="bg-gray-50 rounded-xl p-3"><div className="text-[10px] text-gray-400 font-medium">Design Pressure</div><div className="font-bold text-gray-900">{certBoiler.designPressureBar ? `${certBoiler.designPressureBar.toFixed(1)} Bar` : "Not recorded"}</div></div>
+              <div className="bg-gray-50 rounded-xl p-3"><div className="text-[10px] text-gray-400 font-medium">Hydro Test Pressure</div><div className="font-bold text-gray-900">{certBoiler.hydroTestPressureBar ? `${certBoiler.hydroTestPressureBar.toFixed(1)} Bar` : "Not recorded"}</div></div>
+              <div className="bg-gray-50 rounded-xl p-3"><div className="text-[10px] text-gray-400 font-medium">Inspectorate Seal</div><div className="font-bold text-gray-900">{certBoiler.inspectorateSeal ?? "Not recorded"}</div></div>
+              <div className="bg-gray-50 rounded-xl p-3"><div className="text-[10px] text-gray-400 font-medium">Last Hydro Test</div><div className="font-bold text-gray-900">{certBoiler.lastHydroTestDate ?? "Not recorded"}</div></div>
+              <div className="bg-gray-50 rounded-xl p-3 col-span-2"><div className="text-[10px] text-gray-400 font-medium">Next Annual Inspection Due</div><div className="font-bold text-orange-600">{certBoiler.nextInspectionDue ?? "Not recorded"}</div></div>
+            </div>
+            <p className="text-[11px] text-gray-400">Certificate data as recorded on the boiler&apos;s registry entry. In this demo the registry fields are the source of truth — no scanned document is attached.</p>
+          </div>
+        </div>
+      )}
 
       {/* Modal: Create Work Order */}
       {isWoModalOpen && (

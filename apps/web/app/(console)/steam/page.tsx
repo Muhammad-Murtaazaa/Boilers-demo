@@ -149,17 +149,15 @@ export default function SteamProductionPage() {
 
     if (!matchesBoiler || !matchesSearch) return false;
 
-    if (viewPeriod === "DAILY") {
-      const today = new Date().toISOString().slice(0, 10);
-      return rec.date === today || rec.date === "2026-10-07" || rec.date === "2026-10-06";
-    }
-    if (viewPeriod === "WEEKLY") {
-      return rec.date >= "2026-10-01";
-    }
-    if (viewPeriod === "MONTHLY") {
-      return true;
-    }
-    return true;
+    if (viewPeriod === "ALL") return true;
+    // Periods are anchored to the most recent log date in the data, so each
+    // tab covers a real, distinct window of the records on file.
+    const latestMs = Math.max(...steamRecords.map((r) => Date.parse(r.date) || 0));
+    const recMs = Date.parse(rec.date);
+    if (!Number.isFinite(recMs) || latestMs === 0) return false;
+    if (viewPeriod === "DAILY") return recMs === latestMs;
+    if (viewPeriod === "WEEKLY") return recMs > latestMs - 7 * 86400000 && recMs <= latestMs;
+    return recMs > latestMs - 30 * 86400000 && recMs <= latestMs; // MONTHLY
   });
 
   // Aggregates
@@ -168,7 +166,7 @@ export default function SteamProductionPage() {
   const avgPressure = filteredRecords.length
     ? Number((filteredRecords.reduce((sum, r) => sum + r.steamPressureBar, 0) / filteredRecords.length).toFixed(1))
     : 0;
-  const steamEfficiency = totalFuelConsumed > 0 ? Number((totalSteamGenerated / totalFuelConsumed).toFixed(2)) : 4.8;
+  const steamEfficiency = totalFuelConsumed > 0 ? Number((totalSteamGenerated / totalFuelConsumed).toFixed(2)) : null;
 
   return (
     <div className="space-y-6">
@@ -216,7 +214,7 @@ export default function SteamProductionPage() {
             </div>
             <div className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
               <TrendingUp className="w-3 h-3" />
-              <span>Shift quota on track (+3.8%)</span>
+              <span>Across {filteredRecords.length} shift log{filteredRecords.length === 1 ? "" : "s"} in this view</span>
             </div>
           </div>
         </div>
@@ -232,11 +230,11 @@ export default function SteamProductionPage() {
           </div>
           <div className="mt-3">
             <div className="text-2xl sm:text-3xl font-black text-gray-900 font-mono tracking-tight">
-              {steamEfficiency}{" "}
+              {steamEfficiency !== null ? steamEfficiency : "—"}{" "}
               <span className="text-xs font-bold text-gray-500">kg Steam / kg Fuel</span>
             </div>
             <div className="text-[11px] text-gray-500 mt-1">
-              Fuel Burned: <span className="font-bold text-gray-900">{totalFuelConsumed.toFixed(1)}t</span>
+              Fuel Burned (shift logs): <span className="font-bold text-gray-900">{totalFuelConsumed.toFixed(1)}t</span>
             </div>
           </div>
         </div>
@@ -366,6 +364,13 @@ export default function SteamProductionPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
+              {filteredRecords.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="py-8 px-4 text-center text-sm text-gray-500">
+                    No steam logs in this view. Try a wider period tab or a different boiler filter — or log a shift reading above.
+                  </td>
+                </tr>
+              )}
               {filteredRecords.map((rec) => (
                 <tr key={rec.id} className="hover:bg-gray-50/80 transition-colors">
                   {/* Shift & Date */}

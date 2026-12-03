@@ -1,25 +1,46 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Gauge as IndustrialGauge, Button, Input } from "@stoker/ui";
 import { enqueueFieldCommand, drainOutbox } from "@stoker/field-sync";
 import { CheckCircle2 } from "lucide-react";
+import { DemoStore, DemoBoiler } from "../../../demo-store";
 
+// Boiler Reading (field) — the boiler is picked from the REAL shared
+// fleet. Previously the page was hard-wired to one fabricated boiler
+// UUID ("50000000-…-0001" / "#BLR-TH-4000") whatever the fleet held.
 export default function FieldBoilerPage() {
+  const [boilers, setBoilers] = useState<DemoBoiler[]>([]);
+  const [boilerId, setBoilerId] = useState("");
   const [pressure, setPressure] = useState<number>(8.5);
-  const [runningHours, setRunningHours] = useState<string>("136.0");
+  const [runningHours, setRunningHours] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
+
+  useEffect(() => {
+    const refresh = () => {
+      const list = DemoStore.getBoilers();
+      setBoilers(list);
+      setBoilerId((prev) => prev || list[0]?.id || "");
+    };
+    refresh();
+    const unsub = DemoStore.subscribe(refresh);
+    return () => unsub();
+  }, []);
+
+  const boiler = boilers.find((b) => b.id === boilerId) ?? boilers[0];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
+      if (!boiler) return;
       await enqueueFieldCommand({
         name: "boilers.record_reading",
         payload: {
-          boilerId: "50000000-0000-0000-0000-000000000001",
-          siteId: "20000000-0000-0000-0000-000000000001",
+          boilerId: boiler.id,
+          boilerCode: boiler.code,
+          siteName: boiler.siteName,
           runningHours: parseFloat(runningHours),
           steamPressureBar: pressure,
         },
@@ -39,7 +60,9 @@ export default function FieldBoilerPage() {
   return (
     <div className="space-y-4">
       <div className="p-4 bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-card)] text-center">
-        <span className="text-xs text-[var(--ink-3)] font-medium">Boiler #BLR-TH-4000</span>
+        <span className="text-xs text-[var(--ink-3)] font-medium">
+          {boiler ? `${boiler.code} • ${boiler.model} • ${boiler.siteName}` : "No boilers in the fleet yet"}
+        </span>
         <h1 className="text-lg font-bold text-[var(--ink)] font-[family-name:var(--font-display)]">
           Live Steam Pressure
         </h1>
@@ -76,6 +99,21 @@ export default function FieldBoilerPage() {
         <h2 className="text-sm font-semibold text-[var(--ink)]">Record Shift Reading</h2>
 
         <div>
+          <label className="block text-xs font-medium text-[var(--ink-2)] mb-1">Boiler</label>
+          <select
+            value={boiler?.id ?? ""}
+            onChange={(e) => setBoilerId(e.target.value)}
+            className="w-full h-10 px-3 text-sm bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-control)] text-[var(--ink)]"
+          >
+            {boilers.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.code} — {b.model} ({b.siteName})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div>
           <label className="block text-xs font-medium text-[var(--ink-2)] mb-1">
             Steam Pressure (bar): <span className="font-bold text-[var(--primary)]">{pressure}</span>
           </label>
@@ -94,6 +132,7 @@ export default function FieldBoilerPage() {
           label="Total Running Hours"
           type="number"
           step="0.1"
+          placeholder={boiler ? `Currently recorded: ${boiler.operatingHours}` : ""}
           value={runningHours}
           onChange={(e) => setRunningHours(e.target.value)}
           required

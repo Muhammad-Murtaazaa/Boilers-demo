@@ -72,6 +72,8 @@ export default function ProcurementPage() {
 
   // Modal: Add New Vendor
   const [isVendorModalOpen, setIsVendorModalOpen] = useState(false);
+  const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
+  const [poError, setPoError] = useState("");
   const [vName, setVName] = useState("");
   const [vAddress, setVAddress] = useState("");
   const [vCity, setVCity] = useState("Faisalabad");
@@ -192,6 +194,11 @@ export default function ProcurementPage() {
     });
 
     const totalAmt = lines.reduce((acc, curr) => acc + curr.total, 0);
+    if (totalAmt <= 0 || !lines.some((l) => l.description.trim() && l.qty > 0 && l.unitPrice > 0)) {
+      setPoError("Add at least one line with a description, a quantity above 0 and a unit price above Rs. 0 — a purchase order can't total Rs. 0.");
+      return;
+    }
+    setPoError("");
     const deliveryD = new Date();
     deliveryD.setDate(deliveryD.getDate() + (selectedSup.leadTimeDays || 3));
 
@@ -216,19 +223,36 @@ export default function ProcurementPage() {
     e.preventDefault();
     if (!vName || !vPhone) return;
 
-    DemoStore.addSupplier({
-      name: vName,
-      address: vAddress || "Industrial Estate Plot #12",
-      city: vCity || "Lahore",
-      contactPerson: vContactPerson || "Sales Representative",
-      phone: vPhone,
-      email: vEmail || "orders@vendor.pk",
-      category: vCategory,
-      paymentTerms: vTerms,
-      rating: 4.8,
-      leadTimeDays: parseInt(vLeadDays) || 3,
-      status: vStatus,
-    });
+    if (editingVendorId) {
+      DemoStore.updateSupplier(editingVendorId, {
+        name: vName,
+        address: vAddress,
+        city: vCity,
+        contactPerson: vContactPerson,
+        phone: vPhone,
+        email: vEmail,
+        category: vCategory,
+        paymentTerms: vTerms,
+        leadTimeDays: parseInt(vLeadDays) || 3,
+        status: vStatus,
+      });
+      setEditingVendorId(null);
+      setInspectedVendor(null);
+    } else {
+      DemoStore.addSupplier({
+        name: vName,
+        address: vAddress || "Industrial Estate Plot #12",
+        city: vCity || "Lahore",
+        contactPerson: vContactPerson || "Sales Representative",
+        phone: vPhone,
+        email: vEmail || "orders@vendor.pk",
+        category: vCategory,
+        paymentTerms: vTerms,
+        rating: 0,
+        leadTimeDays: parseInt(vLeadDays) || 3,
+        status: vStatus,
+      });
+    }
 
     setIsVendorModalOpen(false);
     setVName("");
@@ -256,7 +280,7 @@ export default function ProcurementPage() {
     );
   });
 
-  const totalPoSpend = purchaseOrders.reduce((acc, curr) => acc + curr.totalAmount, 0);
+  const totalPoSpend = filteredPOs.reduce((acc, curr) => acc + curr.totalAmount, 0);
 
   return (
     <div className="space-y-6">
@@ -306,7 +330,7 @@ export default function ProcurementPage() {
             <div className="text-2xl sm:text-3xl font-black text-gray-900 font-mono tracking-tight mt-1">
               Rs. {totalPoSpend.toLocaleString("en-PK", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
             </div>
-            <div className="text-[11px] text-gray-500 mt-1">{purchaseOrders.length} active order contracts</div>
+            <div className="text-[11px] text-gray-500 mt-1">{filteredPOs.length} purchase orders in this view ({purchaseOrders.length} total)</div>
           </div>
           <div className="w-12 h-12 rounded-2xl bg-orange-50 border border-orange-100 flex items-center justify-center text-[#FF6600]">
             <ShoppingBag className="w-6 h-6" />
@@ -436,6 +460,9 @@ export default function ProcurementPage() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
+                  {filteredPOs.length === 0 && (
+                    <div className="py-8 text-center text-sm text-gray-500 col-span-full">No purchase orders match your search or status filter. Create a purchase order above, or clear the filters.</div>
+                  )}
                   {filteredPOs.map((po) => (
                     <tr key={po.id} className="hover:bg-gray-50/80 transition-colors">
                       <td className="py-3 px-4">
@@ -524,6 +551,9 @@ export default function ProcurementPage() {
 
           {/* Vendors Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {filteredVendors.length === 0 && (
+              <div className="py-8 text-center text-sm text-gray-500 col-span-full">No vendors match your search. Add a new vendor above, or clear the search.</div>
+            )}
             {filteredVendors.map((vendor) => (
               <div
                 key={vendor.id}
@@ -587,7 +617,7 @@ export default function ProcurementPage() {
                 <div className="flex items-center justify-between pt-3 border-t border-gray-100">
                   <div className="flex items-center gap-1 text-amber-500 text-xs font-bold">
                     <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                    <span>{vendor.rating.toFixed(1)} / 5.0</span>
+                    <span>{vendor.rating > 0 ? `${vendor.rating.toFixed(1)} / 5.0` : "New — not yet rated"}</span>
                   </div>
 
                   <div className="flex items-center gap-1">
@@ -633,6 +663,7 @@ export default function ProcurementPage() {
             </div>
 
             <form onSubmit={handleCreatePO} className="space-y-4 mt-4">
+              {poError && <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{poError}</p>}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">Contracted Supplier</label>
@@ -999,7 +1030,7 @@ export default function ProcurementPage() {
                   type="submit"
                   className="px-5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
                 >
-                  Register Vendor
+                  {editingVendorId ? "Edit Vendor" : "Register Vendor"}
                 </button>
               </div>
             </form>
@@ -1070,12 +1101,32 @@ export default function ProcurementPage() {
                 </div>
                 <div>
                   <span className="text-[10px] text-gray-500 font-bold block">Rating</span>
-                  <span className="font-bold text-amber-600">{inspectedVendor.rating.toFixed(1)} / 5.0</span>
+                  <span className="font-bold text-amber-600">{inspectedVendor.rating > 0 ? `${inspectedVendor.rating.toFixed(1)} / 5.0` : "New — not yet rated"}</span>
                 </div>
               </div>
             </div>
 
-            <div className="flex justify-end pt-2 border-t border-gray-100">
+            <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+              <button
+                onClick={() => {
+                  const v = inspectedVendor;
+                  setVName(v.name);
+                  setVAddress(v.address ?? "");
+                  setVCity(v.city ?? "");
+                  setVContactPerson(v.contactPerson);
+                  setVPhone(v.phone);
+                  setVEmail(v.email);
+                  setVCategory(v.category);
+                  setVTerms(v.paymentTerms);
+                  setVLeadDays(String(v.leadTimeDays));
+                  setVStatus(v.status);
+                  setEditingVendorId(v.id);
+                  setIsVendorModalOpen(true);
+                }}
+                className="px-4 py-2 text-xs font-bold text-gray-700 bg-gray-100 rounded-xl hover:bg-gray-200"
+              >
+                Edit Vendor
+              </button>
               <button
                 onClick={() => setInspectedVendor(null)}
                 className="px-4 py-2 text-xs font-bold text-white bg-[#FF6600] rounded-xl hover:bg-[#E65C00]"

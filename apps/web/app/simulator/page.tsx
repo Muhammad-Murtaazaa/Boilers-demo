@@ -72,6 +72,7 @@ export default function SimulatorPage() {
   const [fuelReceivedTons, setFuelReceivedTons] = useState("29.8");
   const [fuelRatePerTon, setFuelRatePerTon] = useState("28500");
   const [fuelMoisture, setFuelMoisture] = useState("8.2");
+  const [fuelGcv, setFuelGcv] = useState("");
 
   // 3. Steam Reading Form State
   const [steamShift, setSteamShift] = useState<DemoSteamRecord["shift"]>("Morning (06:00 - 14:00)");
@@ -109,6 +110,10 @@ export default function SimulatorPage() {
 
   const activeBoiler = boilers.find((b) => b.id === selectedBoilerId) || boilers[0];
   const activeWorker = staff.find((s) => s.id === selectedWorkerId) || staff[0];
+  const supervisorForSite = (siteName: string) =>
+    staff.find((s) => s.assignedSite === siteName && s.role === "Shift Supervisor")?.name ||
+    activeWorker?.name ||
+    "Site Supervisor";
 
   const triggerNotification = (msg: string) => {
     setSuccessNotif(msg);
@@ -122,6 +127,11 @@ export default function SimulatorPage() {
     setSubmitting(true);
 
     const amountNum = parseFloat(expenseAmount) || 0;
+    if (amountNum <= 0) {
+      setSubmitting(false);
+      triggerNotification("Expense not logged — enter an amount above Rs. 0.");
+      return;
+    }
     setTimeout(() => {
       DemoStore.addExpense({
         boilerId: activeBoiler.id,
@@ -144,13 +154,16 @@ export default function SimulatorPage() {
 
     const dispT = parseFloat(fuelDispatchedTons) || 0;
     const recvT = parseFloat(fuelReceivedTons) || 0;
-    const rate = parseFloat(fuelRatePerTon) || 28500;
-    const diffT = Number((recvT - dispT).toFixed(2));
-    const diffPct = dispT > 0 ? Number(((diffT / dispT) * 100).toFixed(1)) : 0;
+    const rate = parseFloat(fuelRatePerTon) || 0;
     const selectedVendor = suppliers.find((s) => s.id === fuelVendorId);
+    if (dispT <= 0 || recvT < 0 || rate <= 0) {
+      setSubmitting(false);
+      triggerNotification("Fuel arrival not logged — enter dispatched tons, received tons and the rate per ton from the weighbridge slip.");
+      return;
+    }
 
     setTimeout(() => {
-      DemoStore.addFuelDispatch({
+      const created = DemoStore.addFuelDispatch({
         vendorId: fuelVendorId,
         vendorName: selectedVendor ? selectedVendor.name : "Punjab Agro Biomass Energy Pvt Ltd",
         fuelType: fuelType,
@@ -161,32 +174,33 @@ export default function SimulatorPage() {
         driverName: fuelDriverName,
         driverPhone: fuelDriverPhone,
         dispatchedTons: dispT,
-        receivedTons: recvT,
-        varianceTons: diffT,
-        variancePct: diffPct,
+        receivedTons: 0,
+        varianceTons: 0,
+        variancePct: 0,
         ratePerTon: rate,
-        totalCostPkr: Math.round(recvT * rate),
+        totalCostPkr: Math.round(dispT * rate),
         dispatchDate: new Date().toISOString().slice(0, 10),
         deliveryDate: new Date().toISOString().slice(0, 10),
-        status: Math.abs(diffPct) > 2.0 ? "Shortfall Under Dispute" : "Delivered & Verified",
+        status: "Dispatched",
         weighbridgeSlipPhotoUrl: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=800&auto=format&fit=crop&q=80",
-        moisturePct: parseFloat(fuelMoisture) || 8.0,
-        gcvKcalPerKg: 4250,
+        moisturePct: parseFloat(fuelMoisture) || 0,
+        gcvKcalPerKg: parseFloat(fuelGcv) || 0,
       });
 
-      // Also log stock movement to warehouse
-      DemoStore.recordStockIn({
-        itemId: "inv-01",
-        quantity: recvT,
-        reference: fuelVehicleNo,
-        vendorName: selectedVendor ? selectedVendor.name : "Punjab Agro Biomass",
-        siteName: activeBoiler.siteName,
+      const confirmed = DemoStore.confirmFuelDelivery(created.id, recvT, {
         performedBy: activeWorker ? activeWorker.name : "Site Supervisor",
-        notes: `Weighbridge intake verified. Vehicle ${fuelVehicleNo}`,
       });
 
       setSubmitting(false);
-      triggerNotification(`Fuel truck delivery of ${recvT}t logged & stock intake updated!`);
+      if (confirmed) {
+        triggerNotification(
+          confirmed.status === "Shortfall Under Dispute"
+            ? `Fuel delivery ${confirmed.dispatchNo} confirmed at ${recvT}t — shortfall beyond tolerance, marked Under Dispute. Stock and ledger updated.`
+            : `Fuel delivery ${confirmed.dispatchNo} confirmed at ${recvT}t & stock intake updated!`
+        );
+      } else {
+        triggerNotification(`Dispatch ${created.dispatchNo} created, but the delivery could not be confirmed — check it on the Deliveries page.`);
+      }
     }, 250);
   };
 
@@ -210,13 +224,13 @@ export default function SimulatorPage() {
         meterReadingInitial: initM,
         meterReadingFinal: finalM,
         steamGeneratedTons: deltaTons,
-        steamPressureBar: parseFloat(steamPressure) || 10.5,
-        steamTemperatureC: parseFloat(steamTemp) || 185,
+        steamPressureBar: parseFloat(steamPressure) || 0,
+        steamTemperatureC: parseFloat(steamTemp) || 0,
         fuelConsumedTons: fuelBurn,
         fuelType: "Grade-A Biomass Pellets",
         meterPhotoUrl: steamMeterPhoto,
         steamPhotoUrl: steamHeaderPhoto,
-        supervisorName: "Tariq Mahmood",
+        supervisorName: supervisorForSite(activeBoiler.siteName),
         foremanName: activeWorker ? activeWorker.name : "Mian Rashid",
         notes: `Shift flow delta: ${deltaTons}t steam logged with dual photo proof`,
       });
@@ -235,13 +249,18 @@ export default function SimulatorPage() {
     const recvT = parseFloat(endingReceivedStock) || 0;
     const burnT = parseFloat(endingConsumedStock) || 0;
     const bookClosing = Number((openT + recvT - burnT).toFixed(1));
-    const physicalDip = parseFloat(endingPhysicalDip) || bookClosing;
-    const varQty = Number(((physicalDip - bookClosing) * 1000).toFixed(0)); // in kg
-    const varPct = bookClosing > 0 ? Number(((varQty / (bookClosing * 1000)) * 100).toFixed(1)) : 0;
+    if (!endingPhysicalDip.trim() || !Number.isFinite(parseFloat(endingPhysicalDip))) {
+      setSubmitting(false);
+      triggerNotification("Month-end not saved — enter the physical silo dip you actually measured.");
+      return;
+    }
+    const physicalDip = parseFloat(endingPhysicalDip);
+    const varQty = Number((physicalDip - bookClosing).toFixed(2));
+    const varPct = bookClosing > 0 ? Number(((varQty / bookClosing) * 100).toFixed(1)) : 0;
 
     setTimeout(() => {
       DemoStore.addMonthEndReconciliation({
-        month: "October 2026",
+        month: new Date().toLocaleDateString("en-GB", { month: "long", year: "numeric" }),
         date: new Date().toISOString().slice(0, 10),
         siteName: activeBoiler.siteName,
         boilerModel: activeBoiler.model,
@@ -255,13 +274,13 @@ export default function SimulatorPage() {
         varianceQuantity: varQty,
         variancePercentage: varPct,
         varianceReason: endingVarianceReason,
-        supervisorName: "Tariq Mahmood",
+        supervisorName: supervisorForSite(activeBoiler.siteName),
         foremanName: activeWorker ? activeWorker.name : "Mian Rashid",
-        status: Math.abs(varPct) > 2.0 ? "Discrepancy Under Audit" : "Reconciled",
+        status: Math.abs(varPct) > DemoStore.getOperationalSettings().tolerancePct ? "Discrepancy Under Audit" : "Reconciled",
       });
 
       setSubmitting(false);
-      triggerNotification(`Fuel ending dip of ${physicalDip}t verified! Book variance: ${varQty} kg`);
+      triggerNotification(`Fuel ending dip of ${physicalDip}t verified! Book variance: ${varQty} t`);
     }, 250);
   };
 
@@ -709,21 +728,34 @@ export default function SimulatorPage() {
                           className="w-full p-1.5 bg-[#F3F4F7] rounded-lg text-xs font-mono font-bold"
                         />
                       </div>
+                      <div>
+                        <label className="text-[10px] font-semibold text-gray-500 block mb-0.5">
+                          GCV (kcal/kg, from lab slip)
+                        </label>
+                        <input
+                          type="number"
+                          step="1"
+                          placeholder="e.g. 4250"
+                          value={fuelGcv}
+                          onChange={(e) => setFuelGcv(e.target.value)}
+                          className="w-full p-1.5 bg-[#F3F4F7] rounded-lg text-xs font-mono font-bold"
+                        />
+                      </div>
                     </div>
 
                     {/* Proof Checklist */}
                     <div className="p-2 bg-blue-50/70 border border-blue-200 rounded-xl space-y-1 text-[10px] text-blue-900">
                       <div className="font-bold flex items-center gap-1">
                         <Camera className="w-3 h-3 text-blue-600" />
-                        <span>Tamper-Proof Geofence Attachments:</span>
+                        <span>Delivery Attachments (demo):</span>
                       </div>
                       <div className="flex items-center justify-between text-blue-800">
                         <span>✓ Weighbridge Gross/Tare Stamped Slip</span>
-                        <span className="font-mono">SHA-256</span>
+                        <span className="font-mono">Sample photo</span>
                       </div>
                       <div className="flex items-center justify-between text-blue-800">
                         <span>✓ Truck Plate & Cargo Photo</span>
-                        <span className="font-mono">GPS Verified</span>
+                        <span className="font-mono">Sample photo</span>
                       </div>
                     </div>
 

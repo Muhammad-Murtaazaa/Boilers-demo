@@ -93,6 +93,14 @@ export default function LabPage() {
 
   const compliantCount = waterTests.filter((t) => t.status === "Compliant").length;
   const criticalCount = waterTests.filter((t) => t.status === "Action Required").length;
+  // Derived lab KPIs (the cards previously showed literal 96.2% / 86.5% /
+  // 0.0 ppm figures no data backed).
+  const qualityIndex = waterTests.length ? Math.round((compliantCount / waterTests.length) * 1000) / 10 : 0;
+  const avgTds = waterTests.length ? Math.round(waterTests.reduce((s, t) => s + t.tdsPpm, 0) / waterTests.length) : 0;
+  const avgHardness = waterTests.length
+    ? (waterTests.reduce((s, t) => s + t.hardnessPpm, 0) / waterTests.length).toFixed(1)
+    : "0.0";
+  const statusOptions = ["All", ...Array.from(new Set(waterTests.map((t) => t.status)))];
 
   return (
     <div className="space-y-6">
@@ -132,9 +140,9 @@ export default function LabPage() {
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-gray-900">96.2%</div>
+            <div className="text-2xl font-extrabold text-gray-900">{qualityIndex}%</div>
             <div className="text-[11px] font-medium text-emerald-600 mt-1">
-              {compliantCount} compliant samples
+              {compliantCount} of {waterTests.length} samples compliant
             </div>
           </div>
         </div>
@@ -148,33 +156,33 @@ export default function LabPage() {
           </div>
           <div className="mt-3">
             <div className="text-2xl font-extrabold text-rose-600">{criticalCount} Urgent</div>
-            <div className="text-[11px] font-medium text-gray-500 mt-1">1 unit requires blowdown adjustment</div>
+            <div className="text-[11px] font-medium text-gray-500 mt-1">{waterTests.length - compliantCount} of {waterTests.length} samples not fully compliant</div>
           </div>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Condensate Recovery</span>
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Avg TDS (All Samples)</span>
             <div className="w-8 h-8 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center">
               <Droplets className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-gray-900">86.5%</div>
-            <div className="text-[11px] font-medium text-blue-600 mt-1">Avg return purity &lt;20 ppm TDS</div>
+            <div className="text-2xl font-extrabold text-gray-900">{avgTds.toLocaleString("en-PK")} ppm</div>
+            <div className="text-[11px] font-medium text-blue-600 mt-1">Guideline: drum water TDS &lt; 3,000 ppm</div>
           </div>
         </div>
 
         <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Softener Cycles</span>
+            <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Avg Hardness (All Samples)</span>
             <div className="w-8 h-8 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
               <Activity className="w-4 h-4" />
             </div>
           </div>
           <div className="mt-3">
-            <div className="text-2xl font-extrabold text-gray-900">0.0 ppm</div>
-            <div className="text-[11px] font-medium text-gray-500 mt-1">Zero hardness at boiler feed inlet</div>
+            <div className="text-2xl font-extrabold text-gray-900">{avgHardness} ppm</div>
+            <div className="text-[11px] font-medium text-gray-500 mt-1">Guideline: feed hardness &lt; 1.0 ppm CaCO3</div>
           </div>
         </div>
       </div>
@@ -221,7 +229,7 @@ export default function LabPage() {
           </div>
 
           <div className="flex items-center gap-1.5 w-full sm:w-auto overflow-x-auto pb-1 sm:pb-0">
-            {["All", "Compliant", "Action Required"].map((status) => (
+            {statusOptions.map((status) => (
               <button
                 key={status}
                 onClick={() => setStatusFilter(status)}
@@ -255,6 +263,13 @@ export default function LabPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
+              {filteredTests.length === 0 && (
+                <tr>
+                  <td colSpan={10} className="py-8 px-4 text-center text-sm text-gray-500">
+                    No water tests match your search or status filter. Log a water analysis test above, or clear the filters.
+                  </td>
+                </tr>
+              )}
               {filteredTests.map((test) => {
                 const statusBadge =
                   test.status === "Compliant"

@@ -288,11 +288,18 @@ export default function ReportsPage() {
   const stockValueAll = sumBy(inventory, (i) => i.totalValue);
   const lowStockAll = inventory.filter((i) => i.status !== "Optimal").length;
   const invoicesInAll = sumBy(invoices, (i) => i.totalAmount);
-  const moneyOutAll = totalExpensesAll + sumBy(vouchers, (v) => v.amount);
+  const moneyOutAll =
+    totalExpensesAll +
+    sumBy(vouchers.filter((v) => v.type !== "Salary Voucher"), (v) => v.amount) +
+    totalPayAll;
   const siteTotalsAll = (() => {
     const map = new Map<string, number>();
     for (const e of expenses) map.set(e.siteName, (map.get(e.siteName) ?? 0) + e.amount);
-    for (const v of vouchers) map.set(v.siteName, (map.get(v.siteName) ?? 0) + v.amount);
+    for (const v of vouchers) {
+      if (v.type === "Salary Voucher") continue;
+      map.set(v.siteName, (map.get(v.siteName) ?? 0) + v.amount);
+    }
+    for (const s of salaries) map.set(s.siteName, (map.get(s.siteName) ?? 0) + s.netPayable);
     return Array.from(map.entries())
       .map(([label, value]) => ({ label, value }))
       .sort((a, b) => b.value - a.value);
@@ -369,7 +376,7 @@ export default function ReportsPage() {
       icon: ArrowLeftRight,
       tint: "bg-teal-50 text-teal-600 border-teal-100",
       question: "Money in vs money out",
-      desc: "Steam invoices coming in, against expenses and vouchers going out.",
+      desc: "Steam invoices coming in, against expenses, vouchers and staff salaries going out.",
       headline: `${fmtRs(invoicesInAll)} in`,
       headlineSub: `${fmtRs(moneyOutAll)} out`,
     },
@@ -378,7 +385,7 @@ export default function ReportsPage() {
       icon: Building2,
       tint: "bg-indigo-50 text-indigo-600 border-indigo-100",
       question: "Cost per client site",
-      desc: "Expenses plus vouchers added up for every client site.",
+      desc: "Expenses, vouchers and staff salaries added up for every client site.",
       headline: topSiteAll ? topSiteAll.label : "—",
       headlineSub: topSiteAll ? `${fmtRs(topSiteAll.value)} total cost` : "No site costs yet",
     },
@@ -401,7 +408,7 @@ export default function ReportsPage() {
       case "inventory":
         return uniq(inventory.map((i) => i.status));
       case "financial":
-        return ["Invoices", "Expenses", "Vouchers"];
+        return ["Invoices", "Expenses", "Vouchers", "Salaries"];
       default:
         return [];
     }
@@ -755,8 +762,13 @@ export default function ReportsPage() {
       case "financial": {
         const invTotal = sumBy(invP, (i) => i.totalAmount);
         const expTotal = sumBy(expP, (e) => e.amount);
-        const vouTotal = sumBy(vouP, (v) => v.amount);
-        const outTotal = expTotal + vouTotal;
+        // Salary Vouchers are excluded here because salaries themselves are
+        // counted below — counting both would double-count payroll.
+        const vouTotal = sumBy(vouP.filter((v) => v.type !== "Salary Voucher"), (v) => v.amount);
+        // Salaries are monthly records with no day date, so they are counted
+        // in the All-periods view only.
+        const salTotal = period === "all" ? sumBy(salaries, (s) => s.netPayable) : 0;
+        const outTotal = expTotal + vouTotal + salTotal;
         const overdueInv = sumBy(
           invP.filter((i) => i.status === "Overdue"),
           (i) => i.totalAmount
@@ -777,11 +789,19 @@ export default function ReportsPage() {
               }))
             : []),
           ...(dim === "All" || dim === "Vouchers"
-            ? vouP.map((v) => ({
-                key: `vou-${v.id}`,
-                cells: [v.date, "Voucher (out)", `${v.voucherNumber} — ${v.payee}`, v.siteName, "—", fmtRs(v.amount), v.status],
-                deleteName: `voucher — "${v.voucherNumber}, ${fmtRs(v.amount)}"`,
-                onDelete: () => DemoStore.deleteVoucher(v.id),
+            ? vouP
+                .filter((v) => v.type !== "Salary Voucher")
+                .map((v) => ({
+                  key: `vou-${v.id}`,
+                  cells: [v.date, "Voucher (out)", `${v.voucherNumber} — ${v.payee}`, v.siteName, "—", fmtRs(v.amount), v.status],
+                  deleteName: `voucher — "${v.voucherNumber}, ${fmtRs(v.amount)}"`,
+                  onDelete: () => DemoStore.deleteVoucher(v.id),
+                }))
+            : []),
+          ...(period === "all" && (dim === "All" || dim === "Salaries")
+            ? salaries.map((s) => ({
+                key: `sal-${s.id}`,
+                cells: [s.month, "Salary (out)", `${s.workerName} — ${s.role}`, s.siteName, "—", fmtRs(s.netPayable), s.status],
               }))
             : []),
         ];
@@ -790,10 +810,10 @@ export default function ReportsPage() {
           summary:
             invP.length === 0 && expP.length === 0 && vouP.length === 0
               ? EMPTY_SUMMARY
-              : `Money in was ${fmtRs(invTotal)} from steam invoices. Money out was ${fmtRs(outTotal)} — ${fmtRs(expTotal)} of expenses plus ${fmtRs(vouTotal)} of vouchers. That leaves ${fmtRs(invTotal - outTotal)} ${invTotal - outTotal >= 0 ? "coming in over going out" : "more going out than coming in"} for this period.`,
+              : `Money in was ${fmtRs(invTotal)} from steam invoices. Money out was ${fmtRs(outTotal)} — ${fmtRs(expTotal)} of expenses, ${fmtRs(vouTotal)} of vouchers and ${fmtRs(salTotal)} of staff salaries (salary vouchers are not counted again — they are the payment record of a salary). That leaves ${fmtRs(invTotal - outTotal)} ${invTotal - outTotal >= 0 ? "coming in over going out" : "more going out than coming in"} for this period.`,
           kpis: [
             { label: "Money in (invoices)", value: fmtRs(invTotal) },
-            { label: "Money out (expenses + vouchers)", value: fmtRs(outTotal) },
+            { label: "Money out (expenses + vouchers + salaries)", value: fmtRs(outTotal) },
             { label: "Net", value: fmtRs(invTotal - outTotal) },
             { label: "Overdue invoices", value: fmtRs(overdueInv) },
           ],
@@ -808,8 +828,9 @@ export default function ReportsPage() {
                     { label: "Invoices (in)", value: invTotal, display: fmtRs(invTotal) },
                     { label: "Expenses (out)", value: expTotal, display: fmtRs(expTotal) },
                     { label: "Vouchers (out)", value: vouTotal, display: fmtRs(vouTotal) },
+                    { label: "Salaries (out)", value: salTotal, display: fmtRs(salTotal) },
                   ]}
-                  hint="Compare the first bar with the other two added together."
+                  hint="Compare the first bar with the other bars added together."
                 />
               </ChartCard>
               <ChartCard title="Journal debits by day">
@@ -824,21 +845,30 @@ export default function ReportsPage() {
       }
 
       case "sites": {
-        const map = new Map<string, { exp: number; vou: number; count: number }>();
+        const map = new Map<string, { exp: number; vou: number; sal: number; count: number }>();
         for (const e of expP) {
-          const cur = map.get(e.siteName) ?? { exp: 0, vou: 0, count: 0 };
+          const cur = map.get(e.siteName) ?? { exp: 0, vou: 0, sal: 0, count: 0 };
           cur.exp += e.amount;
           cur.count += 1;
           map.set(e.siteName, cur);
         }
         for (const v of vouP) {
-          const cur = map.get(v.siteName) ?? { exp: 0, vou: 0, count: 0 };
+          if (v.type === "Salary Voucher") continue;
+          const cur = map.get(v.siteName) ?? { exp: 0, vou: 0, sal: 0, count: 0 };
           cur.vou += v.amount;
           cur.count += 1;
           map.set(v.siteName, cur);
         }
+        if (period === "all") {
+          for (const s of salaries) {
+            const cur = map.get(s.siteName) ?? { exp: 0, vou: 0, sal: 0, count: 0 };
+            cur.sal += s.netPayable;
+            cur.count += 1;
+            map.set(s.siteName, cur);
+          }
+        }
         const siteRows = Array.from(map.entries())
-          .map(([site, v]) => ({ site, ...v, total: v.exp + v.vou }))
+          .map(([site, v]) => ({ site, ...v, total: v.exp + v.vou + v.sal }))
           .sort((a, b) => b.total - a.total);
         const grand = sumBy(siteRows, (r) => r.total);
         const top = siteRows[0];
@@ -847,22 +877,22 @@ export default function ReportsPage() {
           summary:
             siteRows.length === 0
               ? EMPTY_SUMMARY
-              : `${top ? top.site : "—"} is the most expensive site in this period at ${top ? fmtRs(top.total) : "—"} (expenses plus vouchers). All ${siteRows.length} sites together cost ${fmtRs(grand)}.`,
+              : `${top ? top.site : "—"} is the most expensive site in this period at ${top ? fmtRs(top.total) : "—"} (expenses, vouchers and salaries). All ${siteRows.length} sites together cost ${fmtRs(grand)}.`,
           kpis: [
             { label: "Most expensive site", value: top ? top.site : "—" },
             { label: "Its total cost", value: top ? fmtRs(top.total) : "—" },
             { label: "Sites covered", value: String(siteRows.length) },
             { label: "All-sites total", value: fmtRs(grand) },
           ],
-          headers: ["Site", "Expenses", "Vouchers", "Total cost", "Records"],
+          headers: ["Site", "Expenses", "Vouchers", "Salaries", "Total cost", "Records"],
           rows: siteRows.map((r) => ({
             key: r.site,
-            cells: [r.site, fmtRs(r.exp), fmtRs(r.vou), fmtRs(r.total), String(r.count)],
+            cells: [r.site, fmtRs(r.exp), fmtRs(r.vou), fmtRs(r.sal), fmtRs(r.total), String(r.count)],
           })),
           hasDelete: false,
           charts: (
             <div className="grid grid-cols-1 gap-4">
-              <ChartCard title="Total cost by site (expenses + vouchers)">
+              <ChartCard title="Total cost by site (expenses + vouchers + salaries)">
                 <BarChart
                   data={siteRows.map((r) => ({ label: r.site, value: r.total, display: fmtRs(r.total) }))}
                   hint="The longest bar is the site that cost the most overall."

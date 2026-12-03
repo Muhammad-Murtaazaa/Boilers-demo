@@ -44,6 +44,12 @@ export interface DemoBoiler {
   installationDate: string;
   operatingHours: string;
   dailyRunningCost: number;
+  // Statutory inspection certificate data (shown by Maintenance → Certificates)
+  designPressureBar?: number;
+  hydroTestPressureBar?: number;
+  inspectorateSeal?: string;
+  lastHydroTestDate?: string;
+  nextInspectionDue?: string;
   leadOperatorName: string;
   lastUpdateMins: number;
   assignedWorkerIds: string[];
@@ -337,7 +343,7 @@ export interface DemoJournalEntry {
   entryNo: string;
   date: string;
   sourceDoc: string;
-  sourceType: "Fuel Delivery" | "Payroll Disbursement" | "Steam Invoice" | "Maintenance PO" | "Petty Cash Float" | "General Voucher";
+  sourceType: "Fuel Delivery" | "Payroll Disbursement" | "Steam Invoice" | "Maintenance PO" | "Petty Cash Float" | "General Voucher" | "Running Expense" | "Invoice Payment";
   narration: string;
   debitAccountCode: string;
   debitAccountName: string;
@@ -361,6 +367,25 @@ export interface DemoReportSnapshot {
   summary: string;
   kpis: Array<{ label: string; value: string }>;
   rows: Array<Record<string, string>>;
+}
+
+export interface DemoCashFloat {
+  id: string;
+  custodianName: string;
+  siteName: string;
+  accountCode: string; // linked ledger account (102x)
+  issuedAmount: number;
+  spentAmount: number;
+  pendingAmount: number;
+  status: "active" | "settling";
+  lastSettlement: string;
+}
+
+export interface DemoOperationalSettings {
+  currency: string;
+  tolerancePct: number; // weighbridge shortfall tolerance, % (consumed by field deliveries)
+  supervisorThreshold: number;
+  autoApproveLimit: number;
 }
 
 export interface DemoUserAccount {
@@ -402,6 +427,11 @@ export const INITIAL_BOILERS: DemoBoiler[] = [
     capacityKgPerHour: "5,000 kg/hr",
     fuelType: "Biomass Briquettes (Cotton Stalk)",
     installationDate: "12 Feb 2024",
+    designPressureBar: 16.0,
+    hydroTestPressureBar: 24.0,
+    inspectorateSeal: "IBR-PK-2026-904",
+    lastHydroTestDate: "18 Sep 2026",
+    nextInspectionDue: "Nov 2026",
     operatingHours: "2,150 hrs",
     dailyRunningCost: 42500,
     leadOperatorName: "Liam Harper",
@@ -421,6 +451,11 @@ export const INITIAL_BOILERS: DemoBoiler[] = [
     capacityKgPerHour: "8,500 kg/hr",
     fuelType: "Wood Pellets (Grade A)",
     installationDate: "20 May 2023",
+    designPressureBar: 12.5,
+    hydroTestPressureBar: 18.8,
+    inspectorateSeal: "IBR-PK-2026-517",
+    lastHydroTestDate: "02 Aug 2026",
+    nextInspectionDue: "Oct 2026",
     operatingHours: "4,320 hrs",
     dailyRunningCost: 65000,
     leadOperatorName: "Noah Bennett",
@@ -440,6 +475,11 @@ export const INITIAL_BOILERS: DemoBoiler[] = [
     capacityKgPerHour: "3,200 kg/hr",
     fuelType: "Bagasse & Agricultural Pellets",
     installationDate: "10 Oct 2023",
+    designPressureBar: 10.0,
+    hydroTestPressureBar: 15.0,
+    inspectorateSeal: "IBR-PK-2025-338",
+    lastHydroTestDate: "21 Jun 2026",
+    nextInspectionDue: "Sep 2026",
     operatingHours: "1,510 hrs",
     dailyRunningCost: 28000,
     leadOperatorName: "Logan Pierce",
@@ -459,6 +499,11 @@ export const INITIAL_BOILERS: DemoBoiler[] = [
     capacityKgPerHour: "2,500 kg/hr",
     fuelType: "Agri-Biomass Pellets",
     installationDate: "05 Dec 2024",
+    designPressureBar: 16.0,
+    hydroTestPressureBar: 24.0,
+    inspectorateSeal: "IBR-PK-2026-771",
+    lastHydroTestDate: "09 Oct 2026",
+    nextInspectionDue: "Dec 2026",
     operatingHours: "845 hrs",
     dailyRunningCost: 32000,
     leadOperatorName: "Mason Clarke",
@@ -478,6 +523,11 @@ export const INITIAL_BOILERS: DemoBoiler[] = [
     capacityKgPerHour: "8,000 kg/hr",
     fuelType: "Rice Husk Pellets",
     installationDate: "18 Jan 2024",
+    designPressureBar: 8.0,
+    hydroTestPressureBar: 12.0,
+    inspectorateSeal: "IBR-PK-2025-129",
+    lastHydroTestDate: "14 May 2026",
+    nextInspectionDue: "Aug 2026",
     operatingHours: "3,120 hrs",
     dailyRunningCost: 15000,
     leadOperatorName: "Lucas Reed",
@@ -497,6 +547,11 @@ export const INITIAL_BOILERS: DemoBoiler[] = [
     capacityKgPerHour: "6,000 kg/hr",
     fuelType: "Cotton Stalk Briquettes",
     installationDate: "14 Jul 2024",
+    designPressureBar: 12.5,
+    hydroTestPressureBar: 18.8,
+    inspectorateSeal: "IBR-PK-2026-640",
+    lastHydroTestDate: "27 Sep 2026",
+    nextInspectionDue: "Nov 2026",
     operatingHours: "1,890 hrs",
     dailyRunningCost: 45000,
     leadOperatorName: "Elijah Brooks",
@@ -516,6 +571,11 @@ export const INITIAL_BOILERS: DemoBoiler[] = [
     capacityKgPerHour: "4,000 kg/hr",
     fuelType: "White Biomass Pellets (Certified)",
     installationDate: "11 Aug 2024",
+    designPressureBar: 10.0,
+    hydroTestPressureBar: 15.0,
+    inspectorateSeal: "IBR-PK-2025-452",
+    lastHydroTestDate: "05 Jul 2026",
+    nextInspectionDue: "Sep 2026",
     operatingHours: "1,140 hrs",
     dailyRunningCost: 38000,
     leadOperatorName: "Jameson Cole",
@@ -535,6 +595,11 @@ export const INITIAL_BOILERS: DemoBoiler[] = [
     capacityKgPerHour: "1,500 kg/hr",
     fuelType: "Densified Biomass Pellets",
     installationDate: "29 Nov 2023",
+    designPressureBar: 20.0,
+    hydroTestPressureBar: 30.0,
+    inspectorateSeal: "IBR-PK-2026-983",
+    lastHydroTestDate: "30 Oct 2026",
+    nextInspectionDue: "Jan 2027",
     operatingHours: "2,890 hrs",
     dailyRunningCost: 22000,
     leadOperatorName: "Oliver Hayes",
@@ -2323,16 +2388,18 @@ export const INITIAL_FUEL_DISPATCHES: DemoFuelDispatch[] = [
 
 
 export const INITIAL_LEDGER_ACCOUNTS: DemoLedgerAccount[] = [
-  { code: "1010", name: "Habib Bank Ltd (Main Operating A/C)", type: "Asset", category: "Current Assets", balance: 14850000, normalBalance: "Debit", description: "Primary centralized treasury and vendor disbursements" },
+  { code: "1010", name: "Habib Bank Ltd (Main Operating A/C)", type: "Asset", category: "Current Assets", balance: 17876191, normalBalance: "Debit", description: "Primary centralized treasury and vendor disbursements" },
   { code: "1020", name: "Petty Cash Float - Riverside Mill (RVR)", type: "Asset", category: "Current Assets", balance: 127500, normalBalance: "Debit", description: "Stationed supervisor Tariq Mahmood float custody" },
   { code: "1021", name: "Petty Cash Float - Faisalabad (FSD)", type: "Asset", category: "Current Assets", balance: 135000, normalBalance: "Debit", description: "Stationed supervisor Ali Asghar float custody" },
+  { code: "1022", name: "Petty Cash Float - Highland (HLD)", type: "Asset", category: "Current Assets", balance: 0, normalBalance: "Debit", description: "Stationed operator Gulzar Hussain float custody (settling)" },
+  { code: "1040", name: "Accounts Receivable - Steam Clients", type: "Asset", category: "Current Assets", balance: 50034744, normalBalance: "Debit", description: "Unpaid steam invoices owed by industrial clients" },
   { code: "1050", name: "Raw Biomass Fuel Stock Inventory", type: "Asset", category: "Current Assets", balance: 4132500, normalBalance: "Debit", description: "Central and site silo reserves (Tonnage @ landed cost)" },
   { code: "1060", name: "Water Chemicals & Mechanical Spares", type: "Asset", category: "Current Assets", balance: 845000, normalBalance: "Debit", description: "Descalers, salt bags, safety valves, gaskets" },
   { code: "2010", name: "Accounts Payable - Fuel Vendors", type: "Liability", category: "Current Liabilities", balance: 3412000, normalBalance: "Credit", description: "Unsettled fuel invoices (Punjab Agro, Indus Agri, etc.)" },
   { code: "2020", name: "Accrued Workforce Salaries & Wages", type: "Liability", category: "Current Liabilities", balance: 218000, normalBalance: "Credit", description: "Monthly staff payroll payables awaiting bank transfer" },
   { code: "3010", name: "Owner / Shareholder Equity Capital", type: "Equity", category: "Equity", balance: 12000000, normalBalance: "Credit", description: "Stoker Boilers Fleet initial commercial equity" },
   { code: "3020", name: "Retained Operational Earnings", type: "Equity", category: "Equity", balance: 4460000, normalBalance: "Credit", description: "Accumulated commercial earnings" },
-  { code: "4010", name: "Commercial High-Pressure Steam Revenue", type: "Revenue", category: "Operating Revenue", balance: 18478191, normalBalance: "Credit", description: "Billed steam deliveries to industrial clients" },
+  { code: "4010", name: "Commercial High-Pressure Steam Revenue", type: "Revenue", category: "Operating Revenue", balance: 68512935, normalBalance: "Credit", description: "Billed steam deliveries to industrial clients" },
   { code: "5010", name: "Boiler Fuel Combustion & Biomass Expense", type: "Expense", category: "Direct Operating Cost", balance: 12450000, normalBalance: "Debit", description: "Direct biomass consumed during steam production" },
   { code: "5020", name: "Boiler Station Crew Wages & Overtime", type: "Expense", category: "Direct Operating Cost", balance: 1840000, normalBalance: "Debit", description: "Lead operators, fuel feeders, water lab techs" },
   { code: "5030", name: "Water Treatment Softener & Descaling", type: "Expense", category: "Direct Operating Cost", balance: 520000, normalBalance: "Debit", description: "Chemical dosing and blowdown treatments" },
@@ -2488,6 +2555,19 @@ export const INITIAL_JOURNAL_ENTRIES: DemoJournalEntry[] = [
 
 export const INITIAL_REPORT_SNAPSHOTS: DemoReportSnapshot[] = [];
 
+export const INITIAL_CASH_FLOATS: DemoCashFloat[] = [
+  { id: "flt-01", custodianName: "Tariq Mahmood (Supervisor)", siteName: "Riverside Mill (RVR-01)", accountCode: "1020", issuedAmount: 150000, spentAmount: 22500, pendingAmount: 0, status: "active", lastSettlement: "5 days ago" },
+  { id: "flt-02", custodianName: "Ali Asghar (Supervisor)", siteName: "Faisalabad Weaving Complex", accountCode: "1021", issuedAmount: 300000, spentAmount: 120000, pendingAmount: 45000, status: "active", lastSettlement: "12 days ago" },
+  { id: "flt-03", custodianName: "Gulzar Hussain (Operator)", siteName: "Highland Biofuels Plant", accountCode: "1022", issuedAmount: 75000, spentAmount: 75000, pendingAmount: 0, status: "settling", lastSettlement: "Settling now" },
+];
+
+export const INITIAL_OPERATIONAL_SETTINGS: DemoOperationalSettings = {
+  currency: "PKR (Rs.)",
+  tolerancePct: 2.0,
+  supervisorThreshold: 50000,
+  autoApproveLimit: 25000,
+};
+
 export const STORAGE_KEYS = {
   BOILERS: "stoker_demo_boilers_pkr_v1",
   STAFF: "stoker_demo_staff_pkr_v1",
@@ -2513,6 +2593,8 @@ export const STORAGE_KEYS = {
   JOURNAL_ENTRIES: "stoker_demo_journal_entries_pkr_v2",
   LEDGER_ACCOUNTS: "stoker_demo_ledger_accounts_pkr_v2",
   REPORT_SNAPSHOTS: "stoker_demo_report_snapshots_pkr_v1",
+  CASH_FLOATS: "stoker_demo_cash_floats_pkr_v1",
+  OPERATIONAL_SETTINGS: "stoker_demo_operational_settings_pkr_v1",
 };
 
 // Set by the shared-sync engine (./demo-store-sync.ts) so resetStore()
@@ -2561,6 +2643,34 @@ export const DemoStore = {
   },
 
   // ===== Staff =====
+  addBoiler(boiler: Omit<DemoBoiler, "id" | "code" | "assignedWorkerIds" | "dailyRunningCost" | "lastUpdateMins" | "statusLabel">): DemoBoiler {
+    const current = this.getBoilers();
+    const statusLabel =
+      boiler.status === "operational" ? "Operational" : boiler.status === "maintenance" ? "Maintenance" : boiler.status === "standby" ? "Standby" : "Issue Detected";
+    const newBoiler: DemoBoiler = {
+      ...boiler,
+      id: `blr-${Date.now()}`,
+      code: `BLR-${(1000 + Math.floor(Math.random() * 9000)).toString()}-NEW`,
+      statusLabel,
+      dailyRunningCost: 0,
+      lastUpdateMins: 0,
+      assignedWorkerIds: [],
+    };
+    const updated = [newBoiler, ...current];
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(updated));
+      this.notify();
+    }
+    return newBoiler;
+  },
+
+  deleteBoiler(id: string): void {
+    if (typeof window === "undefined") return;
+    const updated = this.getBoilers().filter((b) => b.id !== id);
+    localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(updated));
+    this.notify();
+  },
+
   getStaff(): DemoWorker[] {
     if (typeof window === "undefined") return INITIAL_STAFF;
     try {
@@ -2590,6 +2700,31 @@ export const DemoStore = {
     const updated = [newWorker, ...current];
     if (typeof window !== "undefined") {
       localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(updated));
+      // New staff must appear in payroll: create their salary row (zero shifts
+      // until the office records attendance — visible, never silently missing).
+      const salaries = this.getStaffSalaries();
+      if (!salaries.some((s) => s.workerId === newWorker.id)) {
+        const boiler = this.getBoilerById(worker.assignedBoilerId);
+        const wageDigits = parseInt(String(worker.dailyWage).replace(/[^0-9]/g, ""), 10);
+        const newSalary: DemoStaffSalary = {
+          id: `sal-${Date.now()}`,
+          month: salaries[0]?.month || "October 2026",
+          workerId: newWorker.id,
+          workerName: newWorker.name,
+          workerCode: newWorker.code,
+          role: newWorker.role,
+          siteName: newWorker.assignedSite,
+          boilerModel: boiler?.model || "",
+          dailyWageAmount: Number.isFinite(wageDigits) ? wageDigits : 0,
+          shiftsWorked: 0,
+          baseAmount: 0,
+          overtimeBonus: 0,
+          deductions: 0,
+          netPayable: 0,
+          status: "Pending",
+        };
+        localStorage.setItem(STORAGE_KEYS.SALARIES, JSON.stringify([newSalary, ...salaries]));
+      }
       const boilers = this.getBoilers();
       const updatedBoilers = boilers.map((b) => {
         if (b.id === worker.assignedBoilerId) {
@@ -2609,8 +2744,19 @@ export const DemoStore = {
   updateStaff(id: string, updates: Partial<DemoWorker>): void {
     if (typeof window === "undefined") return;
     const staff = this.getStaff();
+    const before = staff.find((s) => s.id === id);
     const updated = staff.map((s) => (s.id === id ? { ...s, ...updates } : s));
     localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(updated));
+    // Keep boiler.assignedWorkerIds in step with staff.assignedBoilerId —
+    // the two assignment records must never diverge on a reassignment.
+    if (before && updates.assignedBoilerId && updates.assignedBoilerId !== before.assignedBoilerId) {
+      const boilers = this.getBoilers().map((b) => {
+        let ids = b.assignedWorkerIds.filter((wid) => wid !== id);
+        if (b.id === updates.assignedBoilerId) ids = Array.from(new Set([...ids, id]));
+        return { ...b, assignedWorkerIds: ids };
+      });
+      localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(boilers));
+    }
     this.notify();
   },
 
@@ -2655,6 +2801,11 @@ export const DemoStore = {
       date: `Today, ${timeStr}`,
       timestamp: now.toISOString(),
     };
+    // Root-cause validation: a zero/negative/NaN expense is never persisted
+    // (previously every caller could create Rs. 0 or negative records).
+    if (!Number.isFinite(expense.amount) || expense.amount <= 0) {
+      return newExpense;
+    }
     const updated = [newExpense, ...current];
 
     if (typeof window !== "undefined") {
@@ -2672,6 +2823,34 @@ export const DemoStore = {
       });
       localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(updatedBoilers));
       this.notify();
+      // End-to-end: a running expense also posts to the general journal
+      // (Dr category expense account / Cr operating bank), so Ledgers and
+      // the Trial Balance move with the Expenses page.
+      const EXPENSE_ACCOUNT: Record<string, string> = {
+        "Biomass Fuel": "5010",
+        "Crew Allowance": "5020",
+        "Water Treatment": "5030",
+        "Spare Parts": "5040",
+        "Lubricants & Oils": "5040",
+        "General Running": "5040",
+      };
+      const debitCode = EXPENSE_ACCOUNT[expense.category] || "5040";
+      const accounts = this.getLedgerAccounts();
+      const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
+      this.addJournalEntry({
+        date: now.toISOString().slice(0, 10),
+        sourceDoc: `Expense ${newExpense.id}`,
+        sourceType: "Running Expense",
+        narration: `${expense.category} — ${expense.description} (${expense.boilerModel}, ${expense.siteName})`,
+        debitAccountCode: debitCode,
+        debitAccountName: accName(debitCode),
+        debitAmount: expense.amount,
+        creditAccountCode: "1010",
+        creditAccountName: accName("1010"),
+        creditAmount: expense.amount,
+        postedBy: expense.loggedBy || "Operations Staff",
+        approvedBy: "System (auto-posted)",
+      });
     }
     return newExpense;
   },
@@ -2689,6 +2868,27 @@ export const DemoStore = {
           : b
       );
       localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(boilers));
+      // Reverse the auto-posted journal entry, if this expense created one
+      // (seed expenses predate auto-posting and have none — leave them be).
+      const posted = this.getJournalEntries().find(
+        (je) => je.sourceDoc === `Expense ${target.id}` && je.sourceType === "Running Expense"
+      );
+      if (posted) {
+        this.addJournalEntry({
+          date: new Date().toISOString().slice(0, 10),
+          sourceDoc: `Reversal of ${posted.entryNo}`,
+          sourceType: "Running Expense",
+          narration: `Reversal — expense deleted: ${target.description} (${target.boilerModel})`,
+          debitAccountCode: posted.creditAccountCode,
+          debitAccountName: posted.creditAccountName,
+          debitAmount: posted.creditAmount,
+          creditAccountCode: posted.debitAccountCode,
+          creditAccountName: posted.debitAccountName,
+          creditAmount: posted.debitAmount,
+          postedBy: "System (auto-reversal)",
+          approvedBy: "System (auto-posted)",
+        });
+      }
     }
     this.notify();
   },
@@ -2791,9 +2991,6 @@ export const DemoStore = {
       const saved = localStorage.getItem(STORAGE_KEYS.SUPPLIERS);
       if (!saved) {
         localStorage.setItem(STORAGE_KEYS.SUPPLIERS, JSON.stringify(INITIAL_SUPPLIERS));
-    localStorage.setItem(STORAGE_KEYS.FUEL_DISPATCHES, JSON.stringify(INITIAL_FUEL_DISPATCHES));
-    localStorage.setItem(STORAGE_KEYS.JOURNAL_ENTRIES, JSON.stringify(INITIAL_JOURNAL_ENTRIES));
-    localStorage.setItem(STORAGE_KEYS.LEDGER_ACCOUNTS, JSON.stringify(INITIAL_LEDGER_ACCOUNTS));
         return INITIAL_SUPPLIERS;
       }
       return JSON.parse(saved);
@@ -2895,6 +3092,27 @@ export const DemoStore = {
     }
   },
 
+  // Ensures the Accounts Receivable ledger account (1040) exists — older
+  // shared datasets predate it. Returns the account list including it.
+  ensureReceivableAccount(): DemoLedgerAccount[] {
+    const accounts = this.getLedgerAccounts();
+    if (accounts.some((a) => a.code === "1040")) return accounts;
+    const ar: DemoLedgerAccount = {
+      code: "1040",
+      name: "Accounts Receivable - Steam Clients",
+      type: "Asset",
+      category: "Current Assets",
+      balance: 0,
+      normalBalance: "Debit",
+      description: "Unpaid steam invoices owed by industrial clients",
+    };
+    const updated = [...accounts, ar];
+    if (typeof window !== "undefined") {
+      localStorage.setItem(STORAGE_KEYS.LEDGER_ACCOUNTS, JSON.stringify(updated));
+    }
+    return updated;
+  },
+
   addInvoice(inv: Omit<DemoSteamInvoice, "id" | "invoiceNumber">): DemoSteamInvoice {
     const current = this.getInvoices();
     const nextInv = `INV-STM-2026-${(current.length + 95).toString().padStart(3, "0")}`;
@@ -2907,6 +3125,25 @@ export const DemoStore = {
     if (typeof window !== "undefined") {
       localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(updated));
       this.notify();
+      // End-to-end: billing posts Dr Accounts Receivable / Cr Steam Revenue.
+      if (Number.isFinite(newInv.totalAmount) && newInv.totalAmount > 0) {
+        const accounts = this.ensureReceivableAccount();
+        const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
+        this.addJournalEntry({
+          date: new Date().toISOString().slice(0, 10),
+          sourceDoc: newInv.invoiceNumber,
+          sourceType: "Steam Invoice",
+          narration: `Steam invoice ${newInv.invoiceNumber} billed to ${newInv.clientName} (${newInv.steamTonnage} t @ Rs. ${newInv.tariffPerTon}/t)`,
+          debitAccountCode: "1040",
+          debitAccountName: accName("1040"),
+          debitAmount: newInv.totalAmount,
+          creditAccountCode: "4010",
+          creditAccountName: accName("4010"),
+          creditAmount: newInv.totalAmount,
+          postedBy: "System (auto-posted)",
+          approvedBy: "System (auto-posted)",
+        });
+      }
     }
     return newInv;
   },
@@ -2914,6 +3151,7 @@ export const DemoStore = {
   markInvoicePaid(id: string): void {
     if (typeof window === "undefined") return;
     const list = this.getInvoices();
+    const target = list.find((item) => item.id === id);
     const updated = list.map((item) =>
       item.id === id
         ? {
@@ -2925,14 +3163,54 @@ export const DemoStore = {
     );
     localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(updated));
     this.notify();
+    // End-to-end: collecting payment posts Dr Operating Bank / Cr Receivable.
+    if (target && target.status !== "Paid" && target.totalAmount > 0) {
+      const accounts = this.ensureReceivableAccount();
+      const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
+      this.addJournalEntry({
+        date: new Date().toISOString().slice(0, 10),
+        sourceDoc: target.invoiceNumber,
+        sourceType: "Invoice Payment",
+        narration: `Payment received for ${target.invoiceNumber} from ${target.clientName}`,
+        debitAccountCode: "1010",
+        debitAccountName: accName("1010"),
+        debitAmount: target.totalAmount,
+        creditAccountCode: "1040",
+        creditAccountName: accName("1040"),
+        creditAmount: target.totalAmount,
+        postedBy: "System (auto-posted)",
+        approvedBy: "System (auto-posted)",
+      });
+    }
   },
 
 
   deleteInvoice(id: string): void {
     if (typeof window === "undefined") return;
+    const target = this.getInvoices().find((r) => r.id === id);
     const updated = this.getInvoices().filter((r) => r.id !== id);
     localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(updated));
     this.notify();
+    // Reverse any journal entries this invoice auto-posted (billing/payment).
+    if (target) {
+      const posted = this.getJournalEntries().filter((je) => je.sourceDoc === target.invoiceNumber);
+      for (const je of posted) {
+        this.addJournalEntry({
+          date: new Date().toISOString().slice(0, 10),
+          sourceDoc: `Reversal of ${je.entryNo}`,
+          sourceType: je.sourceType,
+          narration: `Reversal — invoice deleted: ${target.invoiceNumber} (${target.clientName})`,
+          debitAccountCode: je.creditAccountCode,
+          debitAccountName: je.creditAccountName,
+          debitAmount: je.creditAmount,
+          creditAccountCode: je.debitAccountCode,
+          creditAccountName: je.debitAccountName,
+          creditAmount: je.debitAmount,
+          postedBy: "System (auto-reversal)",
+          approvedBy: "System (auto-posted)",
+        });
+      }
+    }
   },
 
   // ===== Water Chemistry & Lab =====
@@ -3143,6 +3421,7 @@ export const DemoStore = {
     const inventory = this.getInventory();
     const item = inventory.find((i) => i.id === data.itemId);
     if (!item) return null;
+    if (!Number.isFinite(data.quantity) || data.quantity <= 0) return null;
 
     const newQty = Number((item.quantity + data.quantity).toFixed(2));
     this.updateInventoryItem(item.id, { quantity: newQty });
@@ -3193,8 +3472,15 @@ export const DemoStore = {
     const inventory = this.getInventory();
     const item = inventory.find((i) => i.id === data.itemId);
     if (!item) return null;
+    // Root-cause validation: never issue more than is on hand, never a
+    // zero/negative quantity (previously over-issue silently clamped the
+    // stock to 0 while the movement recorded the full quantity, and a
+    // negative stock-out actually INCREASED stock). Callers get null and
+    // must tell the user — nothing is written.
+    if (!Number.isFinite(data.quantity) || data.quantity <= 0) return null;
+    if (data.quantity > item.quantity) return null;
 
-    const newQty = Math.max(0, Number((item.quantity - data.quantity).toFixed(2)));
+    const newQty = Number((item.quantity - data.quantity).toFixed(2));
     this.updateInventoryItem(item.id, { quantity: newQty });
 
     const movements = this.getStockMovements();
@@ -3233,7 +3519,27 @@ export const DemoStore = {
 
   deleteStockMovement(id: string): void {
     if (typeof window === "undefined") return;
-    const updated = this.getStockMovements().filter((r) => r.id !== id);
+    const movements = this.getStockMovements();
+    const target = movements.find((r) => r.id === id);
+    if (!target) return;
+    // Deleting a movement REVERSES its quantity effect and repairs the
+    // balanceAfter chain of every later movement for the same item —
+    // previously the row vanished but the stock change stayed, so stock
+    // and its audit trail permanently diverged.
+    const effect = target.type === "STOCK_IN" ? target.quantity : -target.quantity;
+    const item = this.getInventoryItemById(target.itemId);
+    if (item) {
+      this.updateInventoryItem(item.id, {
+        quantity: Number(Math.max(0, item.quantity - effect).toFixed(2)),
+      });
+    }
+    const updated = movements
+      .filter((r) => r.id !== id)
+      .map((r) =>
+        r.itemId === target.itemId && r.timestamp > target.timestamp
+          ? { ...r, balanceAfter: Number((r.balanceAfter - effect).toFixed(2)) }
+          : r
+      );
     localStorage.setItem(STORAGE_KEYS.STOCK_MOVEMENTS, JSON.stringify(updated));
     this.notify();
   },
@@ -3529,6 +3835,103 @@ export const DemoStore = {
     this.notify();
   },
 
+  // Best-matching fuel stock item for a dispatch's fuel type: token overlap
+  // against Biofuel items (e.g. "Cotton Stalk Briquettes" → briquettes item),
+  // falling back to the primary bulk fuel item. Null when no fuel item exists.
+  findFuelStockItem(fuelType: string): DemoInventoryItem | null {
+    const inventory = this.getInventory();
+    const fuelItems = inventory.filter(
+      (i) => i.category.toLowerCase().includes("biofuel") || i.category.toLowerCase().includes("fuel")
+    );
+    if (fuelItems.length === 0) return null;
+    const tokens = (s: string) =>
+      s.toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter((t) => t.length > 3);
+    const wanted = new Set(tokens(fuelType));
+    let best: DemoInventoryItem | null = null;
+    let bestScore = 0;
+    for (const item of fuelItems) {
+      const score = tokens(item.name).filter((t) => wanted.has(t)).length;
+      if (score > bestScore) {
+        bestScore = score;
+        best = item;
+      }
+    }
+    return best ?? fuelItems.find((i) => i.id === "inv-01") ?? fuelItems[0] ?? null;
+  },
+
+  // Confirm a delivery end-to-end: record the received tonnage, set the
+  // final status, price the load on RECEIVED tons, stock the fuel into
+  // inventory, and post the journal entry (Dr Fuel Stock / Cr Fuel AP) —
+  // the same posting the seeded deliveries carry. Previously a dispatch
+  // was a dead-end: no confirmation existed and stock only moved via a
+  // hard-coded simulator path.
+  confirmFuelDelivery(
+    id: string,
+    receivedTons: number,
+    opts?: { stockItemId?: string; performedBy?: string }
+  ): DemoFuelDispatch | null {
+    if (typeof window === "undefined") return null;
+    const dispatches = this.getFuelDispatches();
+    const target = dispatches.find((d) => d.id === id);
+    if (!target) return null;
+    if (target.status === "Delivered & Verified") return target;
+    if (!Number.isFinite(receivedTons) || receivedTons < 0) return null;
+
+    const varianceTons = Number((receivedTons - target.dispatchedTons).toFixed(2));
+    const variancePct = target.dispatchedTons > 0 ? Number(((varianceTons / target.dispatchedTons) * 100).toFixed(1)) : 0;
+    const tolerance = this.getOperationalSettings().tolerancePct;
+    const status: DemoFuelDispatch["status"] =
+      variancePct < -tolerance ? "Shortfall Under Dispute" : "Delivered & Verified";
+    const updatedDispatch: DemoFuelDispatch = {
+      ...target,
+      receivedTons,
+      varianceTons,
+      variancePct,
+      totalCostPkr: Math.round(receivedTons * target.ratePerTon),
+      deliveryDate: new Date().toISOString().slice(0, 10),
+      status,
+    };
+    localStorage.setItem(
+      STORAGE_KEYS.FUEL_DISPATCHES,
+      JSON.stringify(dispatches.map((d) => (d.id === id ? updatedDispatch : d)))
+    );
+    this.notify();
+
+    if (receivedTons > 0) {
+      const item =
+        (opts?.stockItemId ? this.getInventoryItemById(opts.stockItemId) : undefined) ??
+        this.findFuelStockItem(target.fuelType);
+      if (item) {
+        this.recordStockIn({
+          itemId: item.id,
+          quantity: receivedTons,
+          reference: target.dispatchNo,
+          vendorName: target.vendorName,
+          siteName: target.targetSite,
+          performedBy: opts?.performedBy || "Store Keeper",
+          notes: `Fuel delivery confirmed for ${target.boilerModel}`,
+        });
+      }
+      const accounts = this.getLedgerAccounts();
+      const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
+      this.addJournalEntry({
+        date: updatedDispatch.deliveryDate,
+        sourceDoc: `Fuel Dispatch #${target.dispatchNo}`,
+        sourceType: "Fuel Delivery",
+        narration: `${target.fuelType} received from ${target.vendorName} (${receivedTons}t @ Rs. ${target.ratePerTon}/t) at ${target.targetSite}`,
+        debitAccountCode: "1050",
+        debitAccountName: accName("1050"),
+        debitAmount: updatedDispatch.totalCostPkr,
+        creditAccountCode: "2010",
+        creditAccountName: accName("2010"),
+        creditAmount: updatedDispatch.totalCostPkr,
+        postedBy: opts?.performedBy || "System (auto-posted)",
+        approvedBy: "System (auto-posted)",
+      });
+    }
+    return updatedDispatch;
+  },
+
   // ===== General Ledger & Journal Accounting =====
   getLedgerAccounts(): DemoLedgerAccount[] {
     if (typeof window === "undefined") return INITIAL_LEDGER_ACCOUNTS;
@@ -3596,6 +3999,103 @@ export const DemoStore = {
     return newEntry;
   },
 
+  // ===== Petty Cash Floats (shared store — the Cash page's single source) =====
+  getCashFloats(): DemoCashFloat[] {
+    if (typeof window === "undefined") return INITIAL_CASH_FLOATS;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.CASH_FLOATS);
+      if (!saved) {
+        localStorage.setItem(STORAGE_KEYS.CASH_FLOATS, JSON.stringify(INITIAL_CASH_FLOATS));
+        return INITIAL_CASH_FLOATS;
+      }
+      return JSON.parse(saved);
+    } catch {
+      return INITIAL_CASH_FLOATS;
+    }
+  },
+
+  // Issue a float end-to-end: create its ledger account (next free 102x
+  // code), record the float, and post Dr Cash Float / Cr Operating Bank —
+  // exactly what the Cash page copy has always claimed happens.
+  addCashFloat(data: { custodianName: string; siteName: string; amount: number }): DemoCashFloat | null {
+    if (typeof window === "undefined") return null;
+    if (!Number.isFinite(data.amount) || data.amount <= 0) return null;
+    const accounts = this.getLedgerAccounts();
+    const usedCodes = accounts
+      .map((a) => parseInt(a.code, 10))
+      .filter((n) => Number.isFinite(n) && n >= 1020 && n < 1030);
+    const nextCode = (Math.max(1019, ...usedCodes) + 1).toString();
+    const newAccount: DemoLedgerAccount = {
+      code: nextCode,
+      name: `Petty Cash Float - ${data.siteName}`,
+      type: "Asset",
+      category: "Current Assets",
+      balance: 0,
+      normalBalance: "Debit",
+      description: `Stationed supervisor ${data.custodianName} float custody`,
+    };
+    localStorage.setItem(STORAGE_KEYS.LEDGER_ACCOUNTS, JSON.stringify([...accounts, newAccount]));
+    const newFloat: DemoCashFloat = {
+      id: `flt-${Date.now()}`,
+      custodianName: data.custodianName,
+      siteName: data.siteName,
+      accountCode: nextCode,
+      issuedAmount: data.amount,
+      spentAmount: 0,
+      pendingAmount: 0,
+      status: "active",
+      lastSettlement: "Just now",
+    };
+    localStorage.setItem(STORAGE_KEYS.CASH_FLOATS, JSON.stringify([newFloat, ...this.getCashFloats()]));
+    this.notify();
+    this.addJournalEntry({
+      date: new Date().toISOString().slice(0, 10),
+      sourceDoc: `Float ${nextCode}`,
+      sourceType: "Petty Cash Float",
+      narration: `Petty cash float of Rs. ${data.amount.toLocaleString("en-PK")} issued to ${data.custodianName} for ${data.siteName}`,
+      debitAccountCode: nextCode,
+      debitAccountName: newAccount.name,
+      debitAmount: data.amount,
+      creditAccountCode: "1010",
+      creditAccountName: accounts.find((a) => a.code === "1010")?.name ?? "1010",
+      creditAmount: data.amount,
+      postedBy: "System (auto-posted)",
+      approvedBy: "System (auto-posted)",
+    });
+    return newFloat;
+  },
+
+  deleteCashFloat(id: string): void {
+    if (typeof window === "undefined") return;
+    // The float record goes; its ledger account and journal history stay —
+    // accounting history is never deleted, only the custody record closes.
+    const updated = this.getCashFloats().filter((f) => f.id !== id);
+    localStorage.setItem(STORAGE_KEYS.CASH_FLOATS, JSON.stringify(updated));
+    this.notify();
+  },
+
+  // ===== Operational Settings (Settings → General tab, really persisted) =====
+  getOperationalSettings(): DemoOperationalSettings {
+    if (typeof window === "undefined") return INITIAL_OPERATIONAL_SETTINGS;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.OPERATIONAL_SETTINGS);
+      if (!saved) {
+        localStorage.setItem(STORAGE_KEYS.OPERATIONAL_SETTINGS, JSON.stringify(INITIAL_OPERATIONAL_SETTINGS));
+        return INITIAL_OPERATIONAL_SETTINGS;
+      }
+      return { ...INITIAL_OPERATIONAL_SETTINGS, ...JSON.parse(saved) };
+    } catch {
+      return INITIAL_OPERATIONAL_SETTINGS;
+    }
+  },
+
+  updateOperationalSettings(updates: Partial<DemoOperationalSettings>): void {
+    if (typeof window === "undefined") return;
+    const merged = { ...this.getOperationalSettings(), ...updates };
+    localStorage.setItem(STORAGE_KEYS.OPERATIONAL_SETTINGS, JSON.stringify(merged));
+    this.notify();
+  },
+
   // ===== Reports & Insights: saved snapshots (shared like all data) =====
   getReportSnapshots(): DemoReportSnapshot[] {
     if (typeof window === "undefined") return INITIAL_REPORT_SNAPSHOTS;
@@ -3635,26 +4135,41 @@ export const DemoStore = {
 
   resetStore(): void {
     if (typeof window === "undefined") return;
-    localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(INITIAL_BOILERS));
-    localStorage.setItem(STORAGE_KEYS.STAFF, JSON.stringify(INITIAL_STAFF));
-    localStorage.setItem(STORAGE_KEYS.EXPENSES, JSON.stringify(INITIAL_EXPENSES));
-    localStorage.setItem(STORAGE_KEYS.WORK_ORDERS, JSON.stringify(INITIAL_WORK_ORDERS));
-    localStorage.setItem(STORAGE_KEYS.PM_SCHEDULES, JSON.stringify(INITIAL_PM_SCHEDULES));
-    localStorage.setItem(STORAGE_KEYS.SUPPLIERS, JSON.stringify(INITIAL_SUPPLIERS));
-    localStorage.setItem(STORAGE_KEYS.PURCHASE_ORDERS, JSON.stringify(INITIAL_PURCHASE_ORDERS));
-    localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(INITIAL_INVOICES));
-    localStorage.setItem(STORAGE_KEYS.WATER_TESTS, JSON.stringify(INITIAL_WATER_TESTS));
-    localStorage.setItem(STORAGE_KEYS.INVENTORY, JSON.stringify(INITIAL_INVENTORY));
-    localStorage.setItem(STORAGE_KEYS.STOCK_CATEGORIES, JSON.stringify(INITIAL_STOCK_CATEGORIES));
-    localStorage.setItem(STORAGE_KEYS.STOCK_UNITS, JSON.stringify(INITIAL_STOCK_UNITS));
-    localStorage.setItem(STORAGE_KEYS.STOCK_MOVEMENTS, JSON.stringify(INITIAL_STOCK_MOVEMENTS));
-    localStorage.setItem(STORAGE_KEYS.STEAM_RECORDS, JSON.stringify(INITIAL_STEAM_RECORDS));
-    localStorage.setItem(STORAGE_KEYS.VOUCHERS, JSON.stringify(INITIAL_VOUCHERS));
-    localStorage.setItem(STORAGE_KEYS.SALARIES, JSON.stringify(INITIAL_SALARIES));
-    localStorage.setItem(STORAGE_KEYS.MONTH_END, JSON.stringify(INITIAL_MONTH_END));
-    localStorage.setItem(STORAGE_KEYS.USERS, JSON.stringify(INITIAL_USERS));
-    localStorage.setItem(STORAGE_KEYS.PERMISSIONS, JSON.stringify(INITIAL_ROLE_PERMISSIONS));
-    localStorage.setItem(STORAGE_KEYS.REPORT_SNAPSHOTS, JSON.stringify(INITIAL_REPORT_SNAPSHOTS));
+    // EVERY collection is reset — the list is derived from one map so a
+    // future collection cannot be silently forgotten (previously the three
+    // v2 collections — fuel dispatches, journal entries, ledger accounts —
+    // survived a "factory reset" and were re-broadcast to everyone as the
+    // reset seed by the sync layer).
+    const RESET_MAP: Array<[string, unknown]> = [
+      [STORAGE_KEYS.BOILERS, INITIAL_BOILERS],
+      [STORAGE_KEYS.STAFF, INITIAL_STAFF],
+      [STORAGE_KEYS.EXPENSES, INITIAL_EXPENSES],
+      [STORAGE_KEYS.WORK_ORDERS, INITIAL_WORK_ORDERS],
+      [STORAGE_KEYS.PM_SCHEDULES, INITIAL_PM_SCHEDULES],
+      [STORAGE_KEYS.SUPPLIERS, INITIAL_SUPPLIERS],
+      [STORAGE_KEYS.PURCHASE_ORDERS, INITIAL_PURCHASE_ORDERS],
+      [STORAGE_KEYS.INVOICES, INITIAL_INVOICES],
+      [STORAGE_KEYS.WATER_TESTS, INITIAL_WATER_TESTS],
+      [STORAGE_KEYS.INVENTORY, INITIAL_INVENTORY],
+      [STORAGE_KEYS.STOCK_CATEGORIES, INITIAL_STOCK_CATEGORIES],
+      [STORAGE_KEYS.STOCK_UNITS, INITIAL_STOCK_UNITS],
+      [STORAGE_KEYS.STOCK_MOVEMENTS, INITIAL_STOCK_MOVEMENTS],
+      [STORAGE_KEYS.STEAM_RECORDS, INITIAL_STEAM_RECORDS],
+      [STORAGE_KEYS.VOUCHERS, INITIAL_VOUCHERS],
+      [STORAGE_KEYS.SALARIES, INITIAL_SALARIES],
+      [STORAGE_KEYS.MONTH_END, INITIAL_MONTH_END],
+      [STORAGE_KEYS.USERS, INITIAL_USERS],
+      [STORAGE_KEYS.PERMISSIONS, INITIAL_ROLE_PERMISSIONS],
+      [STORAGE_KEYS.FUEL_DISPATCHES, INITIAL_FUEL_DISPATCHES],
+      [STORAGE_KEYS.JOURNAL_ENTRIES, INITIAL_JOURNAL_ENTRIES],
+      [STORAGE_KEYS.LEDGER_ACCOUNTS, INITIAL_LEDGER_ACCOUNTS],
+      [STORAGE_KEYS.REPORT_SNAPSHOTS, INITIAL_REPORT_SNAPSHOTS],
+      [STORAGE_KEYS.CASH_FLOATS, INITIAL_CASH_FLOATS],
+      [STORAGE_KEYS.OPERATIONAL_SETTINGS, INITIAL_OPERATIONAL_SETTINGS],
+    ];
+    for (const [key, initial] of RESET_MAP) {
+      localStorage.setItem(key, JSON.stringify(initial));
+    }
     localStorage.setItem(STORAGE_KEYS.ACTIVE_USER_ID, INITIAL_USERS[0]?.id || "usr-01");
     this.notify();
     // Propagate the reset to the shared server state (all users/devices).

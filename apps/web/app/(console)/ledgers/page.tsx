@@ -45,6 +45,7 @@ export default function LedgersConsolePage() {
   const [jvDebitCode, setJvDebitCode] = useState("1050");
   const [jvCreditCode, setJvCreditCode] = useState("2010");
   const [jvAmount, setJvAmount] = useState("");
+  const [jvError, setJvError] = useState("");
   const [jvNarration, setJvNarration] = useState("");
   const [jvPostedBy, setJvPostedBy] = useState("Murtaza Ali (Finance Lead)");
   const [jvApprovedBy, setJvApprovedBy] = useState("Chaudhry Tariq (Super Admin)");
@@ -82,24 +83,38 @@ export default function LedgersConsolePage() {
   const totalDebitSum = journalEntries.reduce((acc, curr) => acc + curr.debitAmount, 0);
   const totalCreditSum = journalEntries.reduce((acc, curr) => acc + curr.creditAmount, 0);
   const isEquilibrium = totalDebitSum === totalCreditSum;
+  const tbDebitTotal = accounts.filter((a) => a.normalBalance === "Debit").reduce((s, a) => s + a.balance, 0);
+  const tbCreditTotal = accounts.filter((a) => a.normalBalance === "Credit").reduce((s, a) => s + a.balance, 0);
+  const tbDifference = Math.abs(tbDebitTotal - tbCreditTotal);
+  const tbBalanced = tbDifference === 0;
 
   // Selected account statement
   const activeAccount = accounts.find((a) => a.code === selectedAccountCode) || accounts[0];
   const accountEntries = journalEntries.filter(
     (je) => je.debitAccountCode === selectedAccountCode || je.creditAccountCode === selectedAccountCode
   );
+  const statementNet = activeAccount
+    ? accountEntries.reduce((s, je) => {
+        if (!activeAccount) return s;
+        const dr = je.debitAccountCode === activeAccount.code ? je.debitAmount : 0;
+        const cr = je.creditAccountCode === activeAccount.code ? je.creditAmount : 0;
+        return s + (activeAccount.normalBalance === "Debit" ? dr - cr : cr - dr);
+      }, 0)
+    : 0;
+  const statementOpening = activeAccount ? activeAccount.balance - statementNet : 0;
 
   const handleCreateJv = (e: React.FormEvent) => {
     e.preventDefault();
     const amountVal = parseFloat(jvAmount);
     if (!amountVal || amountVal <= 0) {
-      alert("Please enter a valid amount in PKR");
+      setJvError("Please enter a valid amount in PKR (greater than Rs. 0).");
       return;
     }
     if (jvDebitCode === jvCreditCode) {
-      alert("Debit and Credit accounts must be distinct.");
+      setJvError("Debit and Credit accounts must be distinct.");
       return;
     }
+    setJvError("");
 
     const debitAcc = accounts.find((a) => a.code === jvDebitCode);
     const creditAcc = accounts.find((a) => a.code === jvCreditCode);
@@ -206,11 +221,15 @@ export default function LedgersConsolePage() {
             <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
               Trial Balance Status
             </div>
-            <div className="text-lg font-black text-emerald-600 tracking-tight mt-1 flex items-center gap-1.5">
+            <div className={`text-lg font-black tracking-tight mt-1 flex items-center gap-1.5 ${tbBalanced ? "text-emerald-600" : "text-rose-600"}`}>
               <CheckCircle2 className="w-5 h-5" />
-              <span>100% In Equilibrium</span>
+              <span>{tbBalanced ? "In Equilibrium" : "Out of Balance"}</span>
             </div>
-            <div className="text-[11px] text-emerald-700/80 font-semibold mt-0.5">Dr = Cr (Zero Variance)</div>
+            <div className="text-[11px] text-gray-500 font-semibold mt-0.5">
+              {tbBalanced
+                ? `Dr Rs. ${tbDebitTotal.toLocaleString("en-PK")} = Cr Rs. ${tbCreditTotal.toLocaleString("en-PK")}`
+                : `Difference: Rs. ${tbDifference.toLocaleString("en-PK")} (Dr ${tbDebitTotal.toLocaleString("en-PK")} vs Cr ${tbCreditTotal.toLocaleString("en-PK")})`}
+            </div>
           </div>
           <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
             <ShieldCheck className="w-5 h-5" />
@@ -476,7 +495,7 @@ export default function LedgersConsolePage() {
                       No journal vouchers posted to this account yet in the current period.
                     </div>
                   ) : (
-                    <div className="border border-gray-200 rounded-xl overflow-hidden">
+                    <div className="border border-gray-200 rounded-xl overflow-x-auto">
                       <table className="w-full text-left text-xs">
                         <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase">
                           <tr>
@@ -487,6 +506,14 @@ export default function LedgersConsolePage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-100 font-mono text-[11px]">
+                          <tr className="bg-gray-50/70">
+                            <td className="py-2.5 px-3 font-sans font-bold text-gray-700" colSpan={2}>
+                              Opening Balance (brought forward)
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-extrabold text-gray-900" colSpan={2}>
+                              Rs. {statementOpening.toLocaleString("en-PK")} {activeAccount?.normalBalance === "Debit" ? "Dr" : "Cr"}
+                            </td>
+                          </tr>
                           {accountEntries.map((je) => {
                             const isDr = je.debitAccountCode === activeAccount.code;
                             const contraName = isDr ? je.creditAccountName : je.debitAccountName;
@@ -517,6 +544,14 @@ export default function LedgersConsolePage() {
                               </tr>
                             );
                           })}
+                          <tr className="bg-gray-50/70">
+                            <td className="py-2.5 px-3 font-sans font-bold text-gray-700" colSpan={2}>
+                              Closing Balance (per Chart of Accounts)
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-extrabold text-gray-900" colSpan={2}>
+                              Rs. {activeAccount?.balance.toLocaleString("en-PK")} {activeAccount?.normalBalance === "Debit" ? "Dr" : "Cr"}
+                            </td>
+                          </tr>
                         </tbody>
                       </table>
                     </div>
@@ -547,14 +582,14 @@ export default function LedgersConsolePage() {
             <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-3">
               <ShieldCheck className="w-8 h-8 text-emerald-600 shrink-0" />
               <div>
-                <span className="text-xs font-black text-emerald-800 block">Verified 100% In Equilibrium</span>
-                <span className="text-[11px] text-emerald-700">Total Debits Exactly Equal Total Credits</span>
+                <span className="text-xs font-black text-emerald-800 block">{tbBalanced ? "Verified In Equilibrium" : "Out of Balance"}</span>
+                <span className="text-[11px] text-emerald-700">{tbBalanced ? "Total Debits Exactly Equal Total Credits" : `Debits and credits differ by Rs. ${tbDifference.toLocaleString("en-PK")} — investigate before closing the period.`}</span>
               </div>
             </div>
           </div>
 
           {/* Trial Balance Table */}
-          <div className="border border-gray-200 rounded-2xl overflow-hidden">
+          <div className="border border-gray-200 rounded-2xl overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase">
                 <tr>
@@ -632,6 +667,7 @@ export default function LedgersConsolePage() {
             </div>
 
             <form onSubmit={handleCreateJv} className="space-y-4">
+              {jvError && <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{jvError}</p>}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 mb-1">Voucher Date</label>

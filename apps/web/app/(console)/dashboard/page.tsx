@@ -318,9 +318,7 @@ export default function DashboardPage() {
               <span className="text-[11px] font-medium text-gray-500 block">Total Boilers</span>
               <div className="flex items-center justify-end gap-1.5 mt-0.5">
                 <span className="text-xl font-bold text-gray-900 leading-none">{totalCount.toString().padStart(2, "0")}</span>
-                <span className="text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-full flex items-center">
-                  ↑ 3.5%
-                </span>
+                
               </div>
             </div>
           </div>
@@ -334,9 +332,7 @@ export default function DashboardPage() {
               <span className="text-[11px] font-medium text-gray-500 block">Active Boilers</span>
               <div className="flex items-center justify-end gap-1.5 mt-0.5">
                 <span className="text-xl font-bold text-gray-900 leading-none">{operationalCount.toString().padStart(2, "0")}</span>
-                <span className="text-[10px] font-semibold text-emerald-600 bg-emerald-50 px-1.5 py-0.5 rounded-full flex items-center">
-                  ↑ 1.5%
-                </span>
+                
               </div>
             </div>
           </div>
@@ -350,9 +346,7 @@ export default function DashboardPage() {
               <span className="text-[11px] font-medium text-gray-500 block">In Maintenance</span>
               <div className="flex items-center justify-end gap-1.5 mt-0.5">
                 <span className="text-xl font-bold text-gray-900 leading-none">{maintenanceCount.toString().padStart(2, "0")}</span>
-                <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded-full flex items-center">
-                  ↑ 2.5%
-                </span>
+                
               </div>
             </div>
           </div>
@@ -366,9 +360,7 @@ export default function DashboardPage() {
               <span className="text-[11px] font-medium text-gray-500 block">Inactive / Standby</span>
               <div className="flex items-center justify-end gap-1.5 mt-0.5">
                 <span className="text-xl font-bold text-gray-900 leading-none">{otherCount.toString().padStart(2, "0")}</span>
-                <span className="text-[10px] font-semibold text-rose-600 bg-rose-50 px-1.5 py-0.5 rounded-full flex items-center">
-                  ↓ 3.5%
-                </span>
+                
               </div>
             </div>
           </div>
@@ -390,7 +382,7 @@ export default function DashboardPage() {
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
             {/* Search Input Box with Icon */}
-            <div className="relative min-w-[260px]">
+            <div className="relative min-w-0 w-full sm:w-auto sm:min-w-[260px]">
               <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
@@ -521,26 +513,12 @@ export default function DashboardPage() {
 
                 {/* Bottom Timeline/Progress Indicator Bar with Orange Markers matching reference */}
                 <div className="mt-4 pt-3 border-t border-gray-100 space-y-2">
-                  <div className="relative h-1.5 bg-gray-100 rounded-full overflow-hidden">
-                    <div
-                      className="absolute top-0 left-0 h-full bg-[#FF6600] rounded-full"
-                      style={{
-                        width:
-                          b.status === "operational"
-                            ? "78%"
-                            : b.status === "maintenance"
-                            ? "35%"
-                            : "15%",
-                      }}
-                    />
-                  </div>
-
                   {/* Key Operational Metrics: Running Expense, Steam Capacity, Hours */}
                   <div className="flex items-center justify-between text-[11px] font-medium text-gray-500 pt-0.5">
                     <div className="flex items-center gap-1">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#FF6600]" />
-                      <span className="font-bold text-gray-800">Rs. {b.dailyRunningCost.toLocaleString("en-PK")}</span>
-                      <span className="text-[10px] text-gray-400">/day</span>
+                      <span className="font-bold text-gray-800">Rs. {DemoStore.getExpensesForBoiler(b.id).reduce((s, e) => s + e.amount, 0).toLocaleString("en-PK")}</span>
+                      <span className="text-[10px] text-gray-400">logged expenses</span>
                     </div>
 
                     <div className="flex items-center gap-1">
@@ -558,29 +536,18 @@ export default function DashboardPage() {
           })}
         </div>
 
+        {filteredBoilers.length === 0 && (
+          <p className="text-sm text-gray-500 py-8 text-center">
+            No boilers match your search or status filter. Clear the search to see the whole fleet.
+          </p>
+        )}
+
         {/* Bottom Pagination matching the reference image */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4 border-t border-gray-100 text-xs text-gray-500">
           <div>
             Showing 1 to {filteredBoilers.length} of {boilers.length} boilers
           </div>
 
-          <div className="flex items-center gap-1">
-            <button className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50 disabled:opacity-40">
-              &lt;
-            </button>
-            <button className="w-8 h-8 rounded-lg bg-[#181B20] text-white font-bold flex items-center justify-center">
-              1
-            </button>
-            <button className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50">
-              2
-            </button>
-            <button className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50">
-              3
-            </button>
-            <button className="w-8 h-8 rounded-lg border border-gray-200 flex items-center justify-center text-gray-600 hover:bg-gray-50">
-              &gt;
-            </button>
-          </div>
         </div>
       </div>
       </>
@@ -739,9 +706,9 @@ export default function DashboardPage() {
                     </div>
 
                     <div className="bg-white p-3 rounded-xl border border-gray-200/60">
-                      <span className="text-[10px] text-gray-400 font-medium block">Today&apos;s Expense</span>
+                      <span className="text-[10px] text-gray-400 font-medium block">Logged Expenses (Total)</span>
                       <span className="text-sm font-bold text-[#FF6600] mt-0.5 block">
-                        Rs. {selectedBoiler.dailyRunningCost.toLocaleString("en-PK")}
+                        Rs. {boilerExpenses.reduce((s, e) => s + e.amount, 0).toLocaleString("en-PK")}
                       </span>
                     </div>
                   </div>
@@ -829,7 +796,7 @@ export default function DashboardPage() {
                       Running Expenses & Consumables
                     </h3>
                     <span className="text-xs font-semibold text-gray-500">
-                      Total Today: Rs. {selectedBoiler.dailyRunningCost.toLocaleString("en-PK")}
+                      Total Logged: Rs. {boilerExpenses.reduce((s, e) => s + e.amount, 0).toLocaleString("en-PK")}
                     </span>
                   </div>
 
@@ -845,7 +812,7 @@ export default function DashboardPage() {
                 <div className="bg-[#F8F9FB] rounded-2xl border border-gray-200/80 overflow-hidden">
                   {boilerExpenses.length === 0 ? (
                     <div className="p-6 text-center text-xs text-gray-500">
-                      No expenses logged today yet. Use &quot;Log Running Expense&quot; or the Mobile Simulator to submit.
+                      No expenses logged for this boiler yet. Use &quot;Log Running Expense&quot; or the Mobile Simulator to submit.
                     </div>
                   ) : (
                     <div className="divide-y divide-gray-100">
