@@ -3874,7 +3874,7 @@ export const DemoStore = {
     const dispatches = this.getFuelDispatches();
     const target = dispatches.find((d) => d.id === id);
     if (!target) return null;
-    if (target.status === "Delivered & Verified") return target;
+    if (target.status === "Delivered & Verified") return null;
     if (!Number.isFinite(receivedTons) || receivedTons < 0) return null;
 
     const varianceTons = Number((receivedTons - target.dispatchedTons).toFixed(2));
