@@ -846,6 +846,11 @@ export default function ReportsPage() {
 
       case "sites": {
         const map = new Map<string, { exp: number; vou: number; sal: number; count: number }>();
+        // Every fleet site is listed, even with no cost records yet — a site
+        // added via Add Site shows here at Rs. 0 until records are logged.
+        for (const b of boilers) {
+          if (!map.has(b.siteName)) map.set(b.siteName, { exp: 0, vou: 0, sal: 0, count: 0 });
+        }
         for (const e of expP) {
           const cur = map.get(e.siteName) ?? { exp: 0, vou: 0, sal: 0, count: 0 };
           cur.exp += e.amount;
