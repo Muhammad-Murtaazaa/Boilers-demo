@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import { DemoStore, DemoBoiler, DemoExpense } from "../../demo-store";
 import DeleteButton from "../_components/DeleteButton";
+import BoilerFormModal from "../_components/BoilerFormModal";
 import { FuelLogisticsDashboard } from "./fuel-logistics-dashboard";
 
 const QUICK_ACTIONS = [
@@ -110,6 +111,7 @@ export default function DashboardPage() {
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("All");
+  const [addBoilerModalOpen, setAddBoilerModalOpen] = useState(false);
 
   // Sub-modal for logging an expense from boiler details
   const [logExpenseModalOpen, setLogExpenseModalOpen] = useState(false);
@@ -431,6 +433,15 @@ export default function DashboardPage() {
                 </button>
               ))}
             </div>
+
+            {/* Add Boiler — opens the shared Register Boiler form right here */}
+            <button
+              onClick={() => setAddBoilerModalOpen(true)}
+              className="flex items-center justify-center gap-1.5 px-4 min-h-[44px] rounded-xl bg-[#FF6600] text-white text-xs font-bold whitespace-nowrap shadow-sm hover:bg-orange-600 transition-all"
+            >
+              <Plus className="w-4 h-4" />
+              Add Boiler
+            </button>
           </div>
         </div>
 
@@ -1058,6 +1069,7 @@ export default function DashboardPage() {
           </div>
         </div>
       )}
+      <BoilerFormModal open={addBoilerModalOpen} onClose={() => setAddBoilerModalOpen(false)} />
     </div>
   );
 }
