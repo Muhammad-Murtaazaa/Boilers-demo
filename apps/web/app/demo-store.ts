@@ -53,6 +53,17 @@ export interface DemoBoiler {
   leadOperatorName: string;
   lastUpdateMins: number;
   assignedWorkerIds: string[];
+  // Optional site contact captured by the Add Site form (the first boiler
+  // at a new site carries the site's contact person until staff are assigned).
+  siteContactName?: string;
+  siteContactPhone?: string;
+}
+
+// One row of the site directory: a distinct client site in the fleet.
+export interface DemoSiteOption {
+  siteName: string;
+  clientName: string;
+  siteLocation: string;
 }
 
 export interface DemoWorkOrder {
@@ -453,6 +464,39 @@ export function __setSharedResetHandler(fn: (() => void) | null): void {
   sharedResetHandler = fn;
 }
 
+// Expense category → ledger expense account (shared by addExpense and
+// updateExpense so an edit re-posts to the same account the create used).
+const EXPENSE_ACCOUNT_BY_CATEGORY: Record<string, string> = {
+  "Biomass Fuel": "5010",
+  "Crew Allowance": "5020",
+  "Water Treatment": "5030",
+  "Spare Parts": "5040",
+  "Lubricants & Oils": "5040",
+  "General Running": "5040",
+};
+
+// Journal edit helpers: a posted entry stops being "effective" once a
+// reversal entry exists for it (reversals carry sourceDoc
+// "Reversal of <entryNo>"). Edit/delete flows must only ever reverse the
+// EFFECTIVE entry — reversing an already-reversed entry would double-count.
+function reversedEntryNos(entries: DemoJournalEntry[]): Set<string> {
+  const out = new Set<string>();
+  for (const je of entries) {
+    if (je.sourceDoc.startsWith("Reversal of ")) out.add(je.sourceDoc.slice("Reversal of ".length));
+  }
+  return out;
+}
+
+function effectiveJournalEntries(
+  entries: DemoJournalEntry[],
+  pred: (je: DemoJournalEntry) => boolean
+): DemoJournalEntry[] {
+  const reversed = reversedEntryNos(entries);
+  return entries.filter(
+    (je) => pred(je) && !reversed.has(je.entryNo) && !je.sourceDoc.startsWith("Reversal of ")
+  );
+}
+
 export const DemoStore = {
   // ===== Boilers =====
   getBoilers(): DemoBoiler[] {
@@ -517,6 +561,88 @@ export const DemoStore = {
     const updated = this.getBoilers().filter((b) => b.id !== id);
     localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(updated));
     this.notify();
+  },
+
+  // Edit a boiler's registry details. Editing the site fields of a site's
+  // only boiler effectively renames/moves that site everywhere sites are
+  // derived (Sites page, dropdowns, dashboard). Code stays immutable.
+  updateBoiler(
+    id: string,
+    updates: Partial<Omit<DemoBoiler, "id" | "code" | "statusLabel">>
+  ): DemoBoiler | null {
+    if (typeof window === "undefined") return null;
+    const current = this.getBoilers();
+    const target = current.find((b) => b.id === id);
+    if (!target) return null;
+    if (updates.model !== undefined && !updates.model.trim()) return null;
+    if (updates.siteName !== undefined && !updates.siteName.trim()) return null;
+    if (updates.clientName !== undefined && !updates.clientName.trim()) return null;
+    const next: DemoBoiler = { ...target, ...updates };
+    if (updates.status) {
+      next.statusLabel =
+        updates.status === "operational"
+          ? "Operational"
+          : updates.status === "maintenance"
+            ? "In Maintenance"
+            : updates.status === "standby"
+              ? "Standby"
+              : "Issue Detected";
+    }
+    localStorage.setItem(
+      STORAGE_KEYS.BOILERS,
+      JSON.stringify(current.map((b) => (b.id === id ? next : b)))
+    );
+    this.notify();
+    return next;
+  },
+
+  // ===== Site directory =====
+  // The single source of truth for every site dropdown/picker in the app:
+  // distinct sites derived LIVE from the boiler fleet, so a site created via
+  // Add Site / Register Boiler appears in all dropdowns with no code change.
+  // `extraSiteNames` merges in site names that exist only in a page's own
+  // records (e.g. a user account assigned to Head Office, or a month-end row
+  // for a site whose boiler was removed) so old entries never vanish from a
+  // filter or picker.
+  getSiteOptions(extraSiteNames: string[] = []): DemoSiteOption[] {
+    const byName = new Map<string, DemoSiteOption>();
+    for (const b of this.getBoilers()) {
+      if (!byName.has(b.siteName)) {
+        byName.set(b.siteName, {
+          siteName: b.siteName,
+          clientName: b.clientName,
+          siteLocation: b.siteLocation,
+        });
+      }
+    }
+    for (const raw of extraSiteNames) {
+      const name = (raw ?? "").trim();
+      if (name && !byName.has(name)) {
+        byName.set(name, { siteName: name, clientName: "", siteLocation: "" });
+      }
+    }
+    return Array.from(byName.values());
+  },
+
+  // Fuel types offered by the Add Site / Register Boiler forms: every fuel
+  // type the live fleet actually burns, plus the generic biomass options.
+  getFuelTypeOptions(): string[] {
+    const base = [
+      "Biomass Briquettes (Cotton Stalk)",
+      "Rice Husk",
+      "Wood Pellets",
+      "Bagasse",
+      "Mixed Biomass",
+    ];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const f of [...this.getBoilers().map((b) => b.fuelType), ...base]) {
+      if (f && !seen.has(f)) {
+        seen.add(f);
+        out.push(f);
+      }
+    }
+    return out;
   },
 
   getStaff(): DemoWorker[] {
@@ -674,15 +800,7 @@ export const DemoStore = {
       // End-to-end: a running expense also posts to the general journal
       // (Dr category expense account / Cr operating bank), so Ledgers and
       // the Trial Balance move with the Expenses page.
-      const EXPENSE_ACCOUNT: Record<string, string> = {
-        "Biomass Fuel": "5010",
-        "Crew Allowance": "5020",
-        "Water Treatment": "5030",
-        "Spare Parts": "5040",
-        "Lubricants & Oils": "5040",
-        "General Running": "5040",
-      };
-      const debitCode = EXPENSE_ACCOUNT[expense.category] || "5040";
+      const debitCode = EXPENSE_ACCOUNT_BY_CATEGORY[expense.category] || "5040";
       const accounts = this.getLedgerAccounts();
       const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
       this.addJournalEntry({
@@ -718,9 +836,12 @@ export const DemoStore = {
       localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(boilers));
       // Reverse the auto-posted journal entry, if this expense created one
       // (seed expenses predate auto-posting and have none — leave them be).
-      const posted = this.getJournalEntries().find(
+      // Only the EFFECTIVE entry is reversed: after an edit there is also an
+      // older, already-reversed posting for the same expense.
+      const posted = effectiveJournalEntries(
+        this.getJournalEntries(),
         (je) => je.sourceDoc === `Expense ${target.id}` && je.sourceType === "Running Expense"
-      );
+      )[0];
       if (posted) {
         this.addJournalEntry({
           date: new Date().toISOString().slice(0, 10),
@@ -739,6 +860,85 @@ export const DemoStore = {
       }
     }
     this.notify();
+  },
+
+  // Edit an expense end-to-end: the record, the boiler's daily running cost
+  // (delta, across boilers if reassigned) and — when amount/category/boiler
+  // changed and the expense had auto-posted — a journal reversal of the old
+  // posting plus a fresh posting of the new values, so the trial balance
+  // stays exact. Returns null (nothing written) on invalid input.
+  updateExpense(
+    id: string,
+    updates: Partial<Omit<DemoExpense, "id" | "date" | "timestamp">>
+  ): DemoExpense | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getExpenses().find((e) => e.id === id);
+    if (!target) return null;
+    if (updates.amount !== undefined && (!Number.isFinite(updates.amount) || updates.amount <= 0)) return null;
+    if (updates.description !== undefined && !updates.description.trim()) return null;
+
+    const next: DemoExpense = { ...target, ...updates };
+    localStorage.setItem(
+      STORAGE_KEYS.EXPENSES,
+      JSON.stringify(this.getExpenses().map((e) => (e.id === id ? next : e)))
+    );
+
+    if (next.boilerId !== target.boilerId || next.amount !== target.amount) {
+      const boilers = this.getBoilers().map((b) => {
+        let cost = b.dailyRunningCost;
+        if (b.id === target.boilerId) cost -= target.amount;
+        if (b.id === next.boilerId) cost += next.amount;
+        return cost !== b.dailyRunningCost
+          ? { ...b, dailyRunningCost: Number(Math.max(0, cost).toFixed(2)), lastUpdateMins: 0 }
+          : b;
+      });
+      localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(boilers));
+    }
+    this.notify();
+
+    const moneyChanged =
+      next.amount !== target.amount || next.category !== target.category || next.boilerId !== target.boilerId;
+    if (moneyChanged) {
+      const posted = effectiveJournalEntries(
+        this.getJournalEntries(),
+        (je) => je.sourceDoc === `Expense ${target.id}` && je.sourceType === "Running Expense"
+      )[0];
+      if (posted) {
+        const today = new Date().toISOString().slice(0, 10);
+        this.addJournalEntry({
+          date: today,
+          sourceDoc: `Reversal of ${posted.entryNo}`,
+          sourceType: "Running Expense",
+          narration: `Reversal — expense edited: ${target.description} (${target.boilerModel})`,
+          debitAccountCode: posted.creditAccountCode,
+          debitAccountName: posted.creditAccountName,
+          debitAmount: posted.creditAmount,
+          creditAccountCode: posted.debitAccountCode,
+          creditAccountName: posted.debitAccountName,
+          creditAmount: posted.debitAmount,
+          postedBy: "System (auto-reversal)",
+          approvedBy: "System (auto-posted)",
+        });
+        const debitCode = EXPENSE_ACCOUNT_BY_CATEGORY[next.category] || "5040";
+        const accounts = this.getLedgerAccounts();
+        const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
+        this.addJournalEntry({
+          date: today,
+          sourceDoc: `Expense ${next.id}`,
+          sourceType: "Running Expense",
+          narration: `${next.category} — ${next.description} (${next.boilerModel}, ${next.siteName})`,
+          debitAccountCode: debitCode,
+          debitAccountName: accName(debitCode),
+          debitAmount: next.amount,
+          creditAccountCode: "1010",
+          creditAccountName: accName("1010"),
+          creditAmount: next.amount,
+          postedBy: next.loggedBy || "Operations Staff",
+          approvedBy: "System (auto-posted)",
+        });
+      }
+    }
+    return next;
   },
 
   // ===== Plant Maintenance (CMMS) =====
@@ -832,6 +1032,48 @@ export const DemoStore = {
     this.notify();
   },
 
+  updateWorkOrder(
+    id: string,
+    updates: Partial<Omit<DemoWorkOrder, "id" | "code">>
+  ): DemoWorkOrder | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getWorkOrders().find((w) => w.id === id);
+    if (!target) return null;
+    if (updates.title !== undefined && !updates.title.trim()) return null;
+    if (updates.estimatedCost !== undefined && (!Number.isFinite(updates.estimatedCost) || updates.estimatedCost < 0)) return null;
+    if (updates.downtimeHours !== undefined && (!Number.isFinite(updates.downtimeHours) || updates.downtimeHours < 0)) return null;
+    const next: DemoWorkOrder = { ...target, ...updates };
+    // Keep the completion date honest when the status moves.
+    if (updates.status === "Completed" && !next.completedDate) {
+      next.completedDate = new Date().toISOString().slice(0, 10);
+    }
+    if (updates.status && updates.status !== "Completed") next.completedDate = undefined;
+    localStorage.setItem(
+      STORAGE_KEYS.WORK_ORDERS,
+      JSON.stringify(this.getWorkOrders().map((w) => (w.id === id ? next : w)))
+    );
+    this.notify();
+    return next;
+  },
+
+  updatePMSchedule(
+    id: string,
+    updates: Partial<Omit<DemoPMSchedule, "id" | "code">>
+  ): DemoPMSchedule | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getPMSchedules().find((p) => p.id === id);
+    if (!target) return null;
+    if (updates.taskName !== undefined && !updates.taskName.trim()) return null;
+    if (updates.frequencyDays !== undefined && (!Number.isFinite(updates.frequencyDays) || updates.frequencyDays <= 0)) return null;
+    const next: DemoPMSchedule = { ...target, ...updates };
+    localStorage.setItem(
+      STORAGE_KEYS.PM_SCHEDULES,
+      JSON.stringify(this.getPMSchedules().map((p) => (p.id === id ? next : p)))
+    );
+    this.notify();
+    return next;
+  },
+
   // ===== Suppliers & Vendors =====
   getSuppliers(): DemoSupplier[] {
     if (typeof window === "undefined") return INITIAL_SUPPLIERS;
@@ -915,6 +1157,32 @@ export const DemoStore = {
     const updated = list.map((item) => (item.id === id ? { ...item, status } : item));
     localStorage.setItem(STORAGE_KEYS.PURCHASE_ORDERS, JSON.stringify(updated));
     this.notify();
+  },
+
+  // Edit a PO: line totals and the PO total are always recomputed from
+  // qty × unit price, so an edit can never leave the total out of step.
+  updatePurchaseOrder(
+    id: string,
+    updates: Partial<Omit<DemoPurchaseOrder, "id" | "poNumber">>
+  ): DemoPurchaseOrder | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getPurchaseOrders().find((p) => p.id === id);
+    if (!target) return null;
+    const next: DemoPurchaseOrder = { ...target, ...updates };
+    if (updates.items) {
+      next.items = updates.items.map((it) => ({
+        ...it,
+        total: Number((it.qty * it.unitPrice).toFixed(2)),
+      }));
+      next.totalAmount = Number(next.items.reduce((s, it) => s + it.total, 0).toFixed(2));
+    }
+    if (!Number.isFinite(next.totalAmount) || next.totalAmount < 0) return null;
+    localStorage.setItem(
+      STORAGE_KEYS.PURCHASE_ORDERS,
+      JSON.stringify(this.getPurchaseOrders().map((p) => (p.id === id ? next : p)))
+    );
+    this.notify();
+    return next;
   },
 
 
@@ -1033,6 +1301,85 @@ export const DemoStore = {
   },
 
 
+  // Edit an invoice end-to-end. Money is recomputed with the same formula
+  // as create (subtotal = tonnage × tariff + surcharge; tax 16%). When the
+  // total changes, the auto-posted billing entry (Dr Receivable / Cr Steam
+  // Revenue) is reversed and re-posted at the new amount. A PAID invoice's
+  // money is LOCKED (returns null): its payment entry was posted against
+  // the old total, so changing it would desync Receivable — correct it via
+  // delete + re-issue instead. Status/paidDate are not editable here;
+  // payment goes through markInvoicePaid so its journal entry posts.
+  updateInvoice(
+    id: string,
+    updates: Partial<Omit<DemoSteamInvoice, "id" | "invoiceNumber" | "status" | "paidDate">>
+  ): DemoSteamInvoice | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getInvoices().find((r) => r.id === id);
+    if (!target) return null;
+    const next: DemoSteamInvoice = { ...target, ...updates };
+    if (
+      updates.steamTonnage !== undefined ||
+      updates.tariffPerTon !== undefined ||
+      updates.fuelSurcharge !== undefined
+    ) {
+      next.subtotal = Number((next.steamTonnage * next.tariffPerTon + next.fuelSurcharge).toFixed(2));
+      next.taxAmount = Number((next.subtotal * 0.16).toFixed(2));
+      next.totalAmount = Number((next.subtotal + next.taxAmount).toFixed(2));
+    }
+    if (next.clientName !== undefined && !next.clientName.trim()) return null;
+    if (!Number.isFinite(next.totalAmount) || next.totalAmount <= 0) return null;
+
+    const moneyChanged = next.totalAmount !== target.totalAmount;
+    if (moneyChanged && target.status === "Paid") return null;
+
+    localStorage.setItem(
+      STORAGE_KEYS.INVOICES,
+      JSON.stringify(this.getInvoices().map((r) => (r.id === id ? next : r)))
+    );
+    this.notify();
+
+    if (moneyChanged) {
+      const posted = effectiveJournalEntries(
+        this.getJournalEntries(),
+        (je) => je.sourceDoc === target.invoiceNumber && je.sourceType === "Steam Invoice"
+      )[0];
+      if (posted) {
+        const today = new Date().toISOString().slice(0, 10);
+        this.addJournalEntry({
+          date: today,
+          sourceDoc: `Reversal of ${posted.entryNo}`,
+          sourceType: "Steam Invoice",
+          narration: `Reversal — invoice edited: ${target.invoiceNumber} (${target.clientName})`,
+          debitAccountCode: posted.creditAccountCode,
+          debitAccountName: posted.creditAccountName,
+          debitAmount: posted.creditAmount,
+          creditAccountCode: posted.debitAccountCode,
+          creditAccountName: posted.debitAccountName,
+          creditAmount: posted.debitAmount,
+          postedBy: "System (auto-reversal)",
+          approvedBy: "System (auto-posted)",
+        });
+        const accounts = this.ensureReceivableAccount();
+        const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
+        this.addJournalEntry({
+          date: today,
+          sourceDoc: next.invoiceNumber,
+          sourceType: "Steam Invoice",
+          narration: `Steam invoice ${next.invoiceNumber} billed to ${next.clientName} (${next.steamTonnage} t @ Rs. ${next.tariffPerTon}/t)`,
+          debitAccountCode: "1040",
+          debitAccountName: accName("1040"),
+          debitAmount: next.totalAmount,
+          creditAccountCode: "4010",
+          creditAccountName: accName("4010"),
+          creditAmount: next.totalAmount,
+          postedBy: "System (auto-posted)",
+          approvedBy: "System (auto-posted)",
+        });
+      }
+    }
+    return next;
+  },
+
   deleteInvoice(id: string): void {
     if (typeof window === "undefined") return;
     const target = this.getInvoices().find((r) => r.id === id);
@@ -1040,8 +1387,13 @@ export const DemoStore = {
     localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(updated));
     this.notify();
     // Reverse any journal entries this invoice auto-posted (billing/payment).
+    // Only EFFECTIVE entries: after an edit, the superseded billing entry is
+    // already reversed and must not be reversed a second time.
     if (target) {
-      const posted = this.getJournalEntries().filter((je) => je.sourceDoc === target.invoiceNumber);
+      const posted = effectiveJournalEntries(
+        this.getJournalEntries(),
+        (je) => je.sourceDoc === target.invoiceNumber
+      );
       for (const je of posted) {
         this.addJournalEntry({
           date: new Date().toISOString().slice(0, 10),
@@ -1392,6 +1744,57 @@ export const DemoStore = {
     this.notify();
   },
 
+  // Edit a stock movement = reverse the old quantity effect, apply the new
+  // one, and shift the balanceAfter chain of every later movement for the
+  // item by the same delta (exactly the delete+recreate rebalance). Refused
+  // (null, nothing written) if the result would drive stock negative.
+  updateStockMovement(
+    id: string,
+    updates: Partial<
+      Pick<
+        DemoStockMovement,
+        "quantity" | "type" | "siteName" | "reference" | "notes" | "performedBy" | "vendorName" | "issuedTo"
+      >
+    >
+  ): DemoStockMovement | null {
+    if (typeof window === "undefined") return null;
+    const movements = this.getStockMovements();
+    const target = movements.find((m) => m.id === id);
+    if (!target) return null;
+    const item = this.getInventoryItemById(target.itemId);
+    if (!item) return null;
+    const newQty = updates.quantity ?? target.quantity;
+    if (!Number.isFinite(newQty) || newQty <= 0) return null;
+    const newType = updates.type ?? target.type;
+    const oldEffect = target.type === "STOCK_IN" ? target.quantity : -target.quantity;
+    const newEffect = newType === "STOCK_IN" ? newQty : -newQty;
+    const delta = Number((newEffect - oldEffect).toFixed(2));
+    const resultingQty = Number((item.quantity + delta).toFixed(2));
+    if (resultingQty < 0) return null;
+
+    let nextMovement: DemoStockMovement | null = null;
+    const updated = movements.map((m) => {
+      if (m.id === id) {
+        nextMovement = {
+          ...m,
+          ...updates,
+          quantity: newQty,
+          type: newType,
+          balanceAfter: Number((m.balanceAfter + delta).toFixed(2)),
+        };
+        return nextMovement;
+      }
+      if (m.itemId === target.itemId && m.timestamp > target.timestamp) {
+        return { ...m, balanceAfter: Number((m.balanceAfter + delta).toFixed(2)) };
+      }
+      return m;
+    });
+    localStorage.setItem(STORAGE_KEYS.STOCK_MOVEMENTS, JSON.stringify(updated));
+    if (delta !== 0) this.updateInventoryItem(item.id, { quantity: resultingQty });
+    this.notify();
+    return nextMovement;
+  },
+
   // ===== Steam Records (Daily, Weekly, Monthly) =====
   getSteamRecords(): DemoSteamRecord[] {
     if (typeof window === "undefined") return INITIAL_STEAM_RECORDS;
@@ -1430,6 +1833,26 @@ export const DemoStore = {
     const updated = this.getSteamRecords().filter((r) => r.id !== id);
     localStorage.setItem(STORAGE_KEYS.STEAM_RECORDS, JSON.stringify(updated));
     this.notify();
+  },
+
+  updateSteamRecord(
+    id: string,
+    updates: Partial<Omit<DemoSteamRecord, "id" | "recordNumber" | "timestamp">>
+  ): DemoSteamRecord | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getSteamRecords().find((r) => r.id === id);
+    if (!target) return null;
+    const next: DemoSteamRecord = { ...target, ...updates };
+    for (const k of ["meterReadingInitial", "meterReadingFinal", "steamGeneratedTons", "steamPressureBar", "steamTemperatureC", "fuelConsumedTons"] as const) {
+      if (!Number.isFinite(next[k]) || next[k] < 0) return null;
+    }
+    if (next.meterReadingFinal < next.meterReadingInitial) return null;
+    localStorage.setItem(
+      STORAGE_KEYS.STEAM_RECORDS,
+      JSON.stringify(this.getSteamRecords().map((r) => (r.id === id ? next : r)))
+    );
+    this.notify();
+    return next;
   },
 
   // ===== Financial Vouchers =====
@@ -1478,6 +1901,27 @@ export const DemoStore = {
     const updated = this.getVouchers().filter((r) => r.id !== id);
     localStorage.setItem(STORAGE_KEYS.VOUCHERS, JSON.stringify(updated));
     this.notify();
+  },
+
+  // Vouchers post no journal entries of their own (salary money moves via
+  // the Salaries flow), so a voucher edit is a plain record edit — with the
+  // same Rs. 0/negative guard as create.
+  updateVoucher(
+    id: string,
+    updates: Partial<Omit<DemoVoucher, "id" | "voucherNumber" | "timestamp">>
+  ): DemoVoucher | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getVouchers().find((v) => v.id === id);
+    if (!target) return null;
+    if (updates.amount !== undefined && (!Number.isFinite(updates.amount) || updates.amount <= 0)) return null;
+    if (updates.payee !== undefined && !updates.payee.trim()) return null;
+    const next: DemoVoucher = { ...target, ...updates };
+    localStorage.setItem(
+      STORAGE_KEYS.VOUCHERS,
+      JSON.stringify(this.getVouchers().map((v) => (v.id === id ? next : v)))
+    );
+    this.notify();
+    return next;
   },
 
   // ===== Staff Salaries & Payroll =====
@@ -1550,6 +1994,42 @@ export const DemoStore = {
     const updated = this.getMonthEndReconciliations().filter((r) => r.id !== id);
     localStorage.setItem(STORAGE_KEYS.MONTH_END, JSON.stringify(updated));
     this.notify();
+  },
+
+  // Edit a month-end reconciliation. When any quantity changes, the derived
+  // figures are recomputed (book closing = opening + received − consumed;
+  // variance = physical dip − book closing) so the row can never disagree
+  // with itself.
+  updateMonthEndReconciliation(
+    id: string,
+    updates: Partial<Omit<DemoMonthEndReconciliation, "id" | "code">>
+  ): DemoMonthEndReconciliation | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getMonthEndReconciliations().find((r) => r.id === id);
+    if (!target) return null;
+    const next: DemoMonthEndReconciliation = { ...target, ...updates };
+    for (const k of ["openingStock", "receivedStock", "consumedStock", "physicalDipStock"] as const) {
+      if (!Number.isFinite(next[k]) || next[k] < 0) return null;
+    }
+    if (
+      updates.openingStock !== undefined ||
+      updates.receivedStock !== undefined ||
+      updates.consumedStock !== undefined ||
+      updates.physicalDipStock !== undefined
+    ) {
+      next.bookClosingStock = Number((next.openingStock + next.receivedStock - next.consumedStock).toFixed(2));
+      next.varianceQuantity = Number((next.physicalDipStock - next.bookClosingStock).toFixed(2));
+      next.variancePercentage =
+        next.bookClosingStock !== 0
+          ? Number(((next.varianceQuantity / next.bookClosingStock) * 100).toFixed(2))
+          : 0;
+    }
+    localStorage.setItem(
+      STORAGE_KEYS.MONTH_END,
+      JSON.stringify(this.getMonthEndReconciliations().map((r) => (r.id === id ? next : r)))
+    );
+    this.notify();
+    return next;
   },
 
   // ===== User Accounts & Role Permissions =====
@@ -1681,6 +2161,30 @@ export const DemoStore = {
     const updated = this.getFuelDispatches().filter((r) => r.id !== id);
     localStorage.setItem(STORAGE_KEYS.FUEL_DISPATCHES, JSON.stringify(updated));
     this.notify();
+  },
+
+  // Edit a dispatch BEFORE it is delivered. Once delivered/verified (or in
+  // dispute), the load has been stocked into Inventory and posted to the
+  // journal by confirmFuelDelivery, so the record is locked — returns null.
+  updateFuelDispatch(
+    id: string,
+    updates: Partial<Omit<DemoFuelDispatch, "id" | "dispatchNo" | "status" | "receivedTons" | "varianceTons" | "variancePct" | "deliveryDate">>
+  ): DemoFuelDispatch | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getFuelDispatches().find((d) => d.id === id);
+    if (!target) return null;
+    if (target.status === "Delivered & Verified" || target.status === "Shortfall Under Dispute") return null;
+    const next: DemoFuelDispatch = { ...target, ...updates };
+    if (!Number.isFinite(next.dispatchedTons) || next.dispatchedTons <= 0) return null;
+    if (!Number.isFinite(next.ratePerTon) || next.ratePerTon <= 0) return null;
+    if (!next.vehicleNo.trim() || !next.driverName.trim()) return null;
+    next.totalCostPkr = Math.round(next.dispatchedTons * next.ratePerTon);
+    localStorage.setItem(
+      STORAGE_KEYS.FUEL_DISPATCHES,
+      JSON.stringify(this.getFuelDispatches().map((d) => (d.id === id ? next : d)))
+    );
+    this.notify();
+    return next;
   },
 
   // Best-matching fuel stock item for a dispatch's fuel type: token overlap
@@ -1920,6 +2424,43 @@ export const DemoStore = {
     const updated = this.getCashFloats().filter((f) => f.id !== id);
     localStorage.setItem(STORAGE_KEYS.CASH_FLOATS, JSON.stringify(updated));
     this.notify();
+  },
+
+  // Edit a float's custody labels only (custodian / site). issuedAmount is
+  // deliberately NOT editable: it was posted to the journal and is the
+  // balance of ledger account `accountCode` — changing it here would desync
+  // the books. Close the float (delete) and issue a new one to change money.
+  updateCashFloat(
+    id: string,
+    updates: Partial<Pick<DemoCashFloat, "custodianName" | "siteName">>
+  ): DemoCashFloat | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getCashFloats().find((f) => f.id === id);
+    if (!target) return null;
+    if (updates.custodianName !== undefined && !updates.custodianName.trim()) return null;
+    if (updates.siteName !== undefined && !updates.siteName.trim()) return null;
+    const next: DemoCashFloat = { ...target, ...updates };
+    localStorage.setItem(
+      STORAGE_KEYS.CASH_FLOATS,
+      JSON.stringify(this.getCashFloats().map((f) => (f.id === id ? next : f)))
+    );
+    // Keep the generated ledger account name in step with a site rename.
+    if (updates.siteName && updates.siteName !== target.siteName) {
+      const accounts = this.getLedgerAccounts();
+      const generated = `Petty Cash Float - ${target.siteName}`;
+      if (accounts.some((a) => a.code === target.accountCode && a.name === generated)) {
+        localStorage.setItem(
+          STORAGE_KEYS.LEDGER_ACCOUNTS,
+          JSON.stringify(
+            accounts.map((a) =>
+              a.code === target.accountCode ? { ...a, name: `Petty Cash Float - ${updates.siteName}` } : a
+            )
+          )
+        );
+      }
+    }
+    this.notify();
+    return next;
   },
 
   // ===== Operational Settings (Settings → General tab, really persisted) =====
