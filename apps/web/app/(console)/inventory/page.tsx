@@ -79,7 +79,7 @@ export default function InventoryConsolePage() {
 
   // Modal 4: Month-End Stock-Take
   const [isMonthEndModalOpen, setIsMonthEndModalOpen] = useState(false);
-  const [meSite, setMeSite] = useState("Chenab Textile Mills — Faisalabad");
+  const [meSite, setMeSite] = useState("");
   const [meBoilerModel, setMeBoilerModel] = useState("Thermax SteamMax 5T");
   const [meMonth, setMeMonth] = useState("October 2026");
   const [meFuelType, setMeFuelType] = useState("Rice Husk Bulk (Grade A)");
@@ -111,6 +111,7 @@ export default function InventoryConsolePage() {
     if (inv.length > 0 && !stockOutItemId && inv[0]) setStockOutItemId(inv[0].id);
     if (sList.length > 0 && !stockInVendor && sList[0]) setStockInVendor(sList[0].name);
     if (bList.length > 0 && !stockOutBoilerId && bList[0]) setStockOutBoilerId(bList[0].id);
+    if (bList.length > 0 && bList[0]) setMeSite((prev) => prev || bList[0]!.siteName);
   };
 
   useEffect(() => {
@@ -135,9 +136,90 @@ export default function InventoryConsolePage() {
     .reduce((sum, i) => sum + i.quantity, 0);
   const lowStockCount = inventory.filter((i) => i.status !== "Optimal").length;
 
+  // Edit states (each reuses its create form, prefilled)
+  const [editingItem, setEditingItem] = useState<DemoInventoryItem | null>(null);
+  const [editingMe, setEditingMe] = useState<DemoMonthEndReconciliation | null>(null);
+  const [editingMovement, setEditingMovement] = useState<DemoStockMovement | null>(null);
+  const [mvQty, setMvQty] = useState("");
+  const [mvType, setMvType] = useState<DemoStockMovement["type"]>("STOCK_IN");
+  const [mvRef, setMvRef] = useState("");
+  const [mvNotes, setMvNotes] = useState("");
+  const [mvError, setMvError] = useState("");
+
+  const openEditItem = (item: DemoInventoryItem) => {
+    setEditingItem(item);
+    setSku(item.sku);
+    setName(item.name);
+    setSelectedCategory(item.category);
+    setLocation(item.location);
+    setQuantity(String(item.quantity));
+    setSelectedUnit(item.unit);
+    setReorderLevel(String(item.reorderLevel));
+    setUnitCost(String(item.unitCost));
+    setIsNewItemModalOpen(true);
+  };
+
+  const openEditMe = (rec: DemoMonthEndReconciliation) => {
+    setEditingMe(rec);
+    setMeSite(rec.siteName);
+    setMeBoilerModel(rec.boilerModel);
+    setMeMonth(rec.month);
+    setMeFuelType(rec.fuelType);
+    setMeOpening(String(rec.openingStock));
+    setMeReceived(String(rec.receivedStock));
+    setMeConsumed(String(rec.consumedStock));
+    setMePhysicalDip(String(rec.physicalDipStock));
+    setMeReason(rec.varianceReason);
+    setMeSupervisor(rec.supervisorName);
+    setMeForeman(rec.foremanName);
+    setIsMonthEndModalOpen(true);
+  };
+
+  const openEditMovement = (m: DemoStockMovement) => {
+    setEditingMovement(m);
+    setMvQty(String(m.quantity));
+    setMvType(m.type);
+    setMvRef(m.reference);
+    setMvNotes(m.notes ?? "");
+    setMvError("");
+  };
+
+  const handleEditMovement = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMovement) return;
+    const updated = DemoStore.updateStockMovement(editingMovement.id, {
+      quantity: parseFloat(mvQty) || 0,
+      type: mvType,
+      reference: mvRef,
+      notes: mvNotes,
+    });
+    if (!updated) {
+      setMvError("This movement could not be saved — the quantity must be above 0 and the change may not drive the item's stock below zero.");
+      return;
+    }
+    setEditingMovement(null);
+  };
+
   // Handlers
   const handleAddItem = (e: React.FormEvent) => {
     e.preventDefault();
+    if (editingItem) {
+      DemoStore.updateInventoryItem(editingItem.id, {
+        sku: sku || editingItem.sku,
+        name: name || editingItem.name,
+        category: selectedCategory || editingItem.category,
+        location,
+        quantity: parseFloat(quantity) || 0,
+        unit: selectedUnit || editingItem.unit,
+        reorderLevel: parseFloat(reorderLevel) || 0,
+        unitCost: parseFloat(unitCost) || 0,
+      });
+      setEditingItem(null);
+      setIsNewItemModalOpen(false);
+      setName("");
+      setSku("");
+      return;
+    }
     DemoStore.addInventoryItem({
       sku: sku || `SKU-${Date.now().toString().slice(-4)}`,
       name,
@@ -213,6 +295,29 @@ export default function InventoryConsolePage() {
     const varianceQty = Number((physical - bookClosing).toFixed(2));
     const variancePct = bookClosing > 0 ? Number(((varianceQty / bookClosing) * 100).toFixed(2)) : 0;
 
+    if (editingMe) {
+      // The store recomputes book closing + variance from the quantities.
+      const updated = DemoStore.updateMonthEndReconciliation(editingMe.id, {
+        month: meMonth,
+        siteName: meSite,
+        boilerModel: meBoilerModel,
+        fuelType: meFuelType,
+        openingStock: op,
+        receivedStock: rc,
+        consumedStock: co,
+        physicalDipStock: physical,
+        varianceReason: meReason,
+        supervisorName: meSupervisor,
+        foremanName: meForeman,
+        status: Math.abs(variancePct) > 3.0 ? "Discrepancy Under Audit" : "Reconciled",
+      });
+      if (updated) {
+        setEditingMe(null);
+        setIsMonthEndModalOpen(false);
+      }
+      return;
+    }
+
     DemoStore.addMonthEndReconciliation({
       month: meMonth,
       date: new Date().toISOString().slice(0, 10),
@@ -274,7 +379,7 @@ export default function InventoryConsolePage() {
           </button>
 
           <button
-            onClick={() => setIsNewItemModalOpen(true)}
+            onClick={() => { setEditingItem(null); setIsNewItemModalOpen(true); }}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
           >
             <Plus className="w-4 h-4" />
@@ -515,6 +620,13 @@ export default function InventoryConsolePage() {
                           >
                             <ArrowUpRight className="w-3.5 h-3.5" />
                           </button>
+                          <button
+                            onClick={() => openEditItem(item)}
+                            className="px-2.5 py-1 text-[11px] font-bold text-gray-700 hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-lg"
+                            title="Edit item"
+                          >
+                            Edit
+                          </button>
                           <DeleteButton
                             recordName={`inventory item — "${item.name} (${item.sku})"`}
                             onDelete={() => DemoStore.deleteInventoryItem(item.id)}
@@ -621,11 +733,19 @@ export default function InventoryConsolePage() {
                       {m.performedBy}
                     </td>
                     <td className="py-3 px-4">
-                      {/* Deleting a movement removes the record only — it does not reverse the item's stock quantity. */}
-                      <DeleteButton
-                        recordName={`stock movement — "${m.movementNumber}: ${m.itemName}"`}
-                        onDelete={() => DemoStore.deleteStockMovement(m.id)}
-                      />
+                      <div className="flex items-center gap-1">
+                        <button
+                          onClick={() => openEditMovement(m)}
+                          className="px-2.5 py-1 text-[11px] font-bold text-gray-700 hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-lg"
+                        >
+                          Edit
+                        </button>
+                        {/* Editing or deleting a movement rebalances the item's stock and the balance-after chain. */}
+                        <DeleteButton
+                          recordName={`stock movement — "${m.movementNumber}: ${m.itemName}"`}
+                          onDelete={() => DemoStore.deleteStockMovement(m.id)}
+                        />
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -655,7 +775,7 @@ export default function InventoryConsolePage() {
               </div>
 
               <button
-                onClick={() => setIsMonthEndModalOpen(true)}
+                onClick={() => { setEditingMe(null); setIsMonthEndModalOpen(true); }}
                 className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all shrink-0"
               >
                 <Plus className="w-4 h-4" />
@@ -743,10 +863,18 @@ export default function InventoryConsolePage() {
                           </span>
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <DeleteButton
-                            recordName={`month-end reconciliation — "${rec.code}: ${rec.month}"`}
-                            onDelete={() => DemoStore.deleteMonthEndReconciliation(rec.id)}
-                          />
+                          <div className="flex items-center justify-center gap-1">
+                            <button
+                              onClick={() => openEditMe(rec)}
+                              className="px-2.5 py-1 text-[11px] font-bold text-gray-700 hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-lg"
+                            >
+                              Edit
+                            </button>
+                            <DeleteButton
+                              recordName={`month-end reconciliation — "${rec.code}: ${rec.month}"`}
+                              onDelete={() => DemoStore.deleteMonthEndReconciliation(rec.id)}
+                            />
+                          </div>
                         </td>
                       </tr>
                     );
@@ -759,11 +887,92 @@ export default function InventoryConsolePage() {
       )}
 
       {/* MODAL 1: NEW STOCK ITEM */}
+      {/* MODAL: EDIT STOCK MOVEMENT (rebalances stock like delete+recreate) */}
+      {editingMovement && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <h3 className="font-extrabold text-base text-gray-900">
+                Edit Movement — {editingMovement.movementNumber}
+              </h3>
+              <button onClick={() => setEditingMovement(null)} className="p-1 text-gray-400 hover:text-gray-600 rounded-lg">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-xs text-gray-500 mt-3">
+              {editingMovement.itemName} — changing the quantity or direction rebalances the item&apos;s
+              stock and every later balance on its trail.
+            </p>
+            <form onSubmit={handleEditMovement} className="space-y-3.5 mt-4">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Direction</label>
+                  <select
+                    value={mvType}
+                    onChange={(e) => setMvType(e.target.value as DemoStockMovement["type"])}
+                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
+                  >
+                    <option value="STOCK_IN">Stock In</option>
+                    <option value="STOCK_OUT">Stock Out</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-bold text-gray-700 mb-1">Quantity ({editingMovement.unit})</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={mvQty}
+                    onChange={(e) => setMvQty(e.target.value)}
+                    required
+                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Reference</label>
+                <input
+                  type="text"
+                  value={mvRef}
+                  onChange={(e) => setMvRef(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-bold text-gray-700 mb-1">Notes</label>
+                <input
+                  type="text"
+                  value={mvNotes}
+                  onChange={(e) => setMvNotes(e.target.value)}
+                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
+                />
+              </div>
+              {mvError && <p className="text-xs font-semibold text-red-600">{mvError}</p>}
+              <div className="flex justify-end gap-2 pt-2 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setEditingMovement(null)}
+                  className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
+                >
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {isNewItemModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <h3 className="font-extrabold text-base text-gray-900">Add Registered Stock Item</h3>
+              <h3 className="font-extrabold text-base text-gray-900">{editingItem ? `Edit Stock Item — ${editingItem.sku}` : "Add Registered Stock Item"}</h3>
               <button
                 onClick={() => setIsNewItemModalOpen(false)}
                 className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
@@ -1123,7 +1332,7 @@ export default function InventoryConsolePage() {
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-100">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <h3 className="font-extrabold text-base text-gray-900">
-                Month-End Fuel Reconciliation
+                {editingMe ? `Edit Reconciliation — ${editingMe.code}` : "Month-End Fuel Reconciliation"}
               </h3>
               <button
                 onClick={() => setIsMonthEndModalOpen(false)}
@@ -1165,11 +1374,12 @@ export default function InventoryConsolePage() {
                   onChange={(e) => setMeSite(e.target.value)}
                   className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                 >
-                  <option value="Chenab Textile Mills — Faisalabad">Chenab Textile Mills — Faisalabad</option>
-                  <option value="Punjab Chemical Plant — Sheikhupura">Punjab Chemical Plant — Sheikhupura</option>
-                  <option value="Chanar Sugar Mills — Multan">Chanar Sugar Mills — Multan</option>
-                  <option value="Lahore Dairy & Beverage Plant — Kot Lakhpat">Lahore Dairy & Beverage Plant — Kot Lakhpat</option>
-                  <option value="Indus Processing Zone — Nooriabad, Sindh">Indus Processing Zone — Nooriabad, Sindh</option>
+                  {/* Derived live from the fleet + sites already present in
+                      month-end records — a newly added site appears here
+                      with no code change. */}
+                  {DemoStore.getSiteOptions(monthEndList.map((m) => m.siteName)).map((s) => (
+                    <option key={s.siteName} value={s.siteName}>{s.siteName}</option>
+                  ))}
                 </select>
               </div>
 
