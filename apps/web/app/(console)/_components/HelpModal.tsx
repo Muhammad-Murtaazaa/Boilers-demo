@@ -91,6 +91,24 @@ export default function HelpModal({
           </div>
 
           <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">Adding a site or a boiler</h3>
+            <ul className="space-y-2">
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>Add a site:</strong> Go to <strong>Client Sites</strong> and tap <strong>＋ Add Site</strong>. Enter the client, the site name and its first boiler — the site appears on the Dashboard, in every site dropdown and in Reports straight away, for everyone.</p>
+              </li>
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>Add a boiler:</strong> Go to <strong>Boilers Fleet → Register Boiler</strong>. Pick the boiler&apos;s site from the list, or choose <strong>“＋ Add new site…”</strong> to set up a brand-new site in the same form.</p>
+              </li>
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>Fix a mistake:</strong> Almost every list has an <strong>Edit</strong> (pencil) button on each row — it opens the same form, already filled in. Money records stay honest: editing an expense or an unpaid invoice re-posts its journal entry, and a paid invoice&apos;s amount is locked.</p>
+              </li>
+            </ul>
+          </div>
+
+          <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">What should I use? (by job)</h3>
             <ul className="space-y-2">
               {ROLE_GUIDE.map((r) => (

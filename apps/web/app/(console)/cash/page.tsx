@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Panel, DataTable, StatusPill, Button, Input } from "@stoker/ui";
-import { Plus, ShieldCheck } from "lucide-react";
+import { Pencil, Plus, ShieldCheck } from "lucide-react";
 import DeleteButton from "../_components/DeleteButton";
 import { DemoStore, type DemoCashFloat } from "../../demo-store";
 
@@ -18,6 +18,7 @@ export default function CashConsolePage() {
   const [accountNames, setAccountNames] = useState<Record<string, string>>({});
   const [siteOptions, setSiteOptions] = useState<string[]>([]);
   const [showIssueModal, setShowIssueModal] = useState(false);
+  const [editingFloat, setEditingFloat] = useState<DemoCashFloat | null>(null);
   const [custodian, setCustodian] = useState("Tariq Mahmood");
   const [amount, setAmount] = useState("50000");
   const [site, setSite] = useState("");
@@ -25,11 +26,13 @@ export default function CashConsolePage() {
 
   useEffect(() => {
     const refresh = () => {
-      setFloatsList(DemoStore.getCashFloats());
+      const floats = DemoStore.getCashFloats();
+      setFloatsList(floats);
       const names: Record<string, string> = {};
       for (const a of DemoStore.getLedgerAccounts()) names[a.code] = a.name;
       setAccountNames(names);
-      const sites = Array.from(new Set(DemoStore.getBoilers().map((b) => b.siteName)));
+      // Site directory derived from the fleet (+ sites floats already use).
+      const sites = DemoStore.getSiteOptions(floats.map((f) => f.siteName)).map((s) => s.siteName);
       setSiteOptions(sites);
       setSite((prev) => prev || sites[0] || "");
     };
@@ -38,10 +41,34 @@ export default function CashConsolePage() {
     return () => unsub();
   }, []);
 
+  const openEditFloat = (f: DemoCashFloat) => {
+    setEditingFloat(f);
+    setCustodian(f.custodianName);
+    setSite(f.siteName);
+    setAmount(String(f.issuedAmount));
+    setIssueError("");
+    setShowIssueModal(true);
+  };
+
   const available = (f: DemoCashFloat) => f.issuedAmount - f.spentAmount - f.pendingAmount;
 
   const handleIssue = (e: React.FormEvent) => {
     e.preventDefault();
+    if (editingFloat) {
+      // Custody labels only — the amount is posted in the journal and locked.
+      const updated = DemoStore.updateCashFloat(editingFloat.id, {
+        custodianName: custodian.trim(),
+        siteName: site,
+      });
+      if (!updated) {
+        setIssueError("Enter a custodian name and site.");
+        return;
+      }
+      setIssueError("");
+      setEditingFloat(null);
+      setShowIssueModal(false);
+      return;
+    }
     const val = parseFloat(amount);
     if (!Number.isFinite(val) || val <= 0) {
       setIssueError("Enter a float amount greater than Rs. 0.");
@@ -108,10 +135,19 @@ export default function CashConsolePage() {
     {
       header: "Actions",
       accessor: (row: DemoCashFloat) => (
-        <DeleteButton
-          recordName={`petty cash float — "${row.siteName}, ${fmt(row.issuedAmount)}"`}
-          onDelete={() => DemoStore.deleteCashFloat(row.id)}
-        />
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => openEditFloat(row)}
+            className="flex items-center gap-1 px-3 min-h-[44px] rounded-full text-xs font-bold bg-white border border-gray-300 text-gray-700 hover:border-[#FF6600] hover:text-[#FF6600]"
+          >
+            <Pencil className="w-3.5 h-3.5" />
+            <span>Edit</span>
+          </button>
+          <DeleteButton
+            recordName={`petty cash float — "${row.siteName}, ${fmt(row.issuedAmount)}"`}
+            onDelete={() => DemoStore.deleteCashFloat(row.id)}
+          />
+        </div>
       ),
     },
   ];
@@ -130,7 +166,7 @@ export default function CashConsolePage() {
 
         <Button
           variant="primary"
-          onClick={() => setShowIssueModal(true)}
+          onClick={() => { setEditingFloat(null); setIssueError(""); setShowIssueModal(true); }}
           className="flex items-center gap-2"
         >
           <Plus className="w-4 h-4" />
@@ -163,7 +199,7 @@ export default function CashConsolePage() {
           <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-card)] max-w-lg w-full p-6 space-y-4 shadow-xl">
             <div className="flex items-center justify-between pb-3 border-b border-[var(--line)]">
               <h2 className="text-base font-bold text-[var(--ink)] font-[family-name:var(--font-display)]">
-                Issue Petty Cash Float
+                {editingFloat ? `Edit Float — A/C ${editingFloat.accountCode}` : "Issue Petty Cash Float"}
               </h2>
               <button
                 onClick={() => setShowIssueModal(false)}
@@ -195,15 +231,23 @@ export default function CashConsolePage() {
                 required
               />
 
-              <Input
-                label="Float Amount (PKR / Rs.)"
-                type="number"
-                step="1"
-                min="1"
-                value={amount}
-                onChange={(e) => setAmount(e.target.value)}
-                required
-              />
+              {editingFloat ? (
+                <p className="text-xs text-[var(--ink-2)] bg-[var(--surface-sunk)] border border-[var(--line)] rounded-[var(--radius-control)] px-3 py-2.5">
+                  Float amount <strong className="text-[var(--ink)]">{fmt(editingFloat.issuedAmount)}</strong> is locked —
+                  it is posted in the journal against account {editingFloat.accountCode}. To change the money,
+                  close this float and issue a new one.
+                </p>
+              ) : (
+                <Input
+                  label="Float Amount (PKR / Rs.)"
+                  type="number"
+                  step="1"
+                  min="1"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  required
+                />
+              )}
 
               {issueError && <p className="text-xs font-semibold text-red-600">{issueError}</p>}
 
@@ -216,7 +260,7 @@ export default function CashConsolePage() {
                   Cancel
                 </Button>
                 <Button type="submit" variant="primary">
-                  Issue Float & Post Journal
+                  {editingFloat ? "Save Changes" : "Issue Float & Post Journal"}
                 </Button>
               </div>
             </form>

@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { Building2, Gauge, MapPin, Phone, Search } from "lucide-react";
+import { Building2, Gauge, MapPin, Phone, Plus, Search } from "lucide-react";
 import { DemoStore } from "../../demo-store";
+import AddSiteModal from "../_components/AddSiteModal";
 
 // Client Facility Sites — DERIVED from the shared fleet: one card per
 // distinct boiler siteName, with real boiler/staff counts. Previously this
@@ -21,10 +22,12 @@ interface DerivedSite {
   status: "Active" | "In Maintenance" | "Standby";
   supervisor: { name: string; phone: string; avatar: string } | null;
   foreman: { name: string; phone: string; avatar: string } | null;
+  contact: { name: string; phone: string } | null;
 }
 
 export default function SitesPage() {
   const [search, setSearch] = useState("");
+  const [showAddSite, setShowAddSite] = useState(false);
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -51,6 +54,7 @@ export default function SitesPage() {
           status: "Standby",
           supervisor: null,
           foreman: null,
+          contact: null,
         };
         bySite.set(b.siteName, site);
       }
@@ -74,21 +78,32 @@ export default function SitesPage() {
       site.foreman = leadName
         ? { name: leadName, phone: lead?.phone ?? "", avatar: lead?.avatar ?? "" }
         : null;
+      const contactBoiler = siteBoilers.find((b) => b.siteContactName);
+      site.contact = contactBoiler
+        ? { name: contactBoiler.siteContactName!, phone: contactBoiler.siteContactPhone ?? "" }
+        : null;
     }
     return Array.from(bySite.values());
   }, [tick]);
 
-  return <SitesGrid sites={sites} search={search} setSearch={setSearch} />;
+  return (
+    <>
+      <SitesGrid sites={sites} search={search} setSearch={setSearch} onAddSite={() => setShowAddSite(true)} />
+      <AddSiteModal open={showAddSite} onClose={() => setShowAddSite(false)} />
+    </>
+  );
 }
 
 function SitesGrid({
   sites,
   search,
   setSearch,
+  onAddSite,
 }: {
   sites: DerivedSite[];
   search: string;
   setSearch: (v: string) => void;
+  onAddSite: () => void;
 }) {
   const filtered = sites.filter((s) => {
     const q = search.trim().toLowerCase();
@@ -118,11 +133,20 @@ function SitesGrid({
           </p>
         </div>
 
-        <div className="bg-white px-4 py-2.5 rounded-2xl border border-gray-200 shadow-sm shrink-0">
-          <span className="text-[10px] font-bold text-gray-400 block uppercase">Operational Footprint</span>
-          <span className="text-base font-extrabold text-gray-900">
-            {sites.length} Industrial Facilities · {activeCount} Active
-          </span>
+        <div className="flex items-center gap-3 shrink-0">
+          <div className="bg-white px-4 py-2.5 rounded-2xl border border-gray-200 shadow-sm">
+            <span className="text-[10px] font-bold text-gray-400 block uppercase">Operational Footprint</span>
+            <span className="text-base font-extrabold text-gray-900">
+              {sites.length} Industrial Facilities · {activeCount} Active
+            </span>
+          </div>
+          <button
+            onClick={onAddSite}
+            className="flex items-center gap-2 px-5 min-h-[48px] rounded-2xl bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-extrabold shadow-sm transition-colors"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Add Site</span>
+          </button>
         </div>
       </div>
 
@@ -182,6 +206,16 @@ function SitesGrid({
                     <MapPin className="w-3.5 h-3.5 text-[#FF6600] shrink-0" />
                     <span className="truncate">{s.location}</span>
                   </div>
+
+                  {s.contact && (
+                    <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-gray-600">
+                      <Phone className="w-3.5 h-3.5 text-[#FF6600] shrink-0" />
+                      <span className="truncate">
+                        Site contact: {s.contact.name}
+                        {s.contact.phone ? ` · ${s.contact.phone}` : ""}
+                      </span>
+                    </div>
+                  )}
 
                   <div className="mt-3 p-2.5 rounded-xl bg-white border border-gray-200/70 space-y-1">
                     <div className="flex items-center justify-between text-xs">
