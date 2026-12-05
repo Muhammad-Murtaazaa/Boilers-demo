@@ -70,6 +70,27 @@ export default function ProcurementPage() {
     },
   ]);
 
+  const [editingPo, setEditingPo] = useState<DemoPurchaseOrder | null>(null);
+
+  const openEditPo = (po: DemoPurchaseOrder) => {
+    setEditingPo(po);
+    setPoSupplierId(po.supplierId);
+    setPoBoilerId(po.boilerId);
+    setPoTerms(po.paymentTerms);
+    setPoItems(
+      po.items.map((it) => ({
+        stockItemId: it.stockItemId,
+        description: it.description,
+        category: it.category,
+        qty: String(it.qty),
+        uom: it.uom,
+        unitPrice: String(it.unitPrice),
+      }))
+    );
+    setPoError("");
+    setIsPoModalOpen(true);
+  };
+
   // Modal: Add New Vendor
   const [isVendorModalOpen, setIsVendorModalOpen] = useState(false);
   const [editingVendorId, setEditingVendorId] = useState<string | null>(null);
@@ -202,6 +223,25 @@ export default function ProcurementPage() {
     const deliveryD = new Date();
     deliveryD.setDate(deliveryD.getDate() + (selectedSup.leadTimeDays || 3));
 
+    if (editingPo) {
+      const updated = DemoStore.updatePurchaseOrder(editingPo.id, {
+        supplierId: selectedSup.id,
+        supplierName: selectedSup.name,
+        siteName: selectedB.siteName,
+        boilerId: selectedB.id,
+        boilerModel: selectedB.model,
+        items: lines,
+        paymentTerms: poTerms,
+      });
+      if (!updated) {
+        setPoError("This purchase order could not be saved.");
+        return;
+      }
+      setEditingPo(null);
+      setIsPoModalOpen(false);
+      return;
+    }
+
     DemoStore.addPurchaseOrder({
       supplierId: selectedSup.id,
       supplierName: selectedSup.name,
@@ -303,7 +343,7 @@ export default function ProcurementPage() {
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => setIsVendorModalOpen(true)}
+            onClick={() => { setEditingVendorId(null); setIsVendorModalOpen(true); }}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 rounded-xl transition-all shadow-sm"
           >
             <Building className="w-4 h-4 text-[#FF6600]" />
@@ -311,7 +351,7 @@ export default function ProcurementPage() {
           </button>
 
           <button
-            onClick={() => setIsPoModalOpen(true)}
+            onClick={() => { setEditingPo(null); setPoError(""); setIsPoModalOpen(true); }}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
           >
             <Plus className="w-4 h-4" />
@@ -514,6 +554,12 @@ export default function ProcurementPage() {
                           ) : (
                             <span className="text-[10px] text-gray-400 font-semibold">Done</span>
                           )}
+                          <button
+                            onClick={() => openEditPo(po)}
+                            className="px-2.5 py-1 text-[11px] font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg border border-gray-200 transition-colors"
+                          >
+                            Edit
+                          </button>
                           <DeleteButton
                             recordName={`purchase order — "${po.poNumber}" (${po.supplierName}, Rs. ${po.totalAmount.toLocaleString("en-PK")})`}
                             onDelete={() => DemoStore.deletePurchaseOrder(po.id)}
@@ -648,7 +694,7 @@ export default function ProcurementPage() {
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div>
                 <h3 className="font-extrabold text-base text-gray-900">
-                  Create Purchase Order
+                  {editingPo ? `Edit Purchase Order — ${editingPo.poNumber}` : "Create Purchase Order"}
                 </h3>
                 <p className="text-xs text-gray-500">
                   Selecting a registered stock item automatically populates its name, category, unit, and standard rate.
