@@ -61,7 +61,7 @@ export default function SettingsConsolePage() {
   const [userName, setUserName] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [userRole, setUserRole] = useState<DemoUserAccount["role"]>("Boiler Foreman");
-  const [userSite, setUserSite] = useState("Chenab Textile Mills — Faisalabad");
+  const [userSite, setUserSite] = useState("");
   const [userBoilerId, setUserBoilerId] = useState("");
   const [userPhone, setUserPhone] = useState("+92 300 ");
 
@@ -84,6 +84,9 @@ export default function SettingsConsolePage() {
     setActiveUser(DemoStore.getActiveUser());
     if (bList.length > 0 && !userBoilerId) {
       setUserBoilerId(bList[0]?.id || "");
+    }
+    if (bList.length > 0 && !userSite) {
+      setUserSite(bList[0]?.siteName || "");
     }
   };
 
@@ -143,11 +146,41 @@ export default function SettingsConsolePage() {
     }
   };
 
+  const [editingUser, setEditingUser] = useState<DemoUserAccount | null>(null);
+
+  const openEditUser = (u: DemoUserAccount) => {
+    setEditingUser(u);
+    setUserName(u.name);
+    setUserEmail(u.email);
+    setUserRole(u.role);
+    setUserSite(u.assignedSite);
+    setUserBoilerId(u.assignedBoilerId ?? "");
+    setUserPhone(u.phone);
+    setIsUserModalOpen(true);
+  };
+
   // User Actions
   const handleAddUser = (e: React.FormEvent) => {
     e.preventDefault();
     if (!userName || !userEmail) return;
     const selectedBoiler = boilers.find((b) => b.id === userBoilerId);
+    if (editingUser) {
+      DemoStore.updateUserAccount(editingUser.id, {
+        name: userName,
+        email: userEmail,
+        role: userRole,
+        assignedSite: userSite,
+        assignedBoilerId: selectedBoiler?.id,
+        assignedBoilerModel: selectedBoiler?.model,
+        phone: userPhone,
+      });
+      setEditingUser(null);
+      setUserName("");
+      setUserEmail("");
+      setIsUserModalOpen(false);
+      showSavedBadge(`User account for ${userName} (${userRole}) updated!`);
+      return;
+    }
     DemoStore.addUserAccount({
       name: userName,
       email: userEmail,
@@ -402,7 +435,7 @@ export default function SettingsConsolePage() {
             </div>
 
             <button
-              onClick={() => setIsUserModalOpen(true)}
+              onClick={() => { setEditingUser(null); setUserName(""); setUserEmail(""); setIsUserModalOpen(true); }}
               className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all shrink-0"
             >
               <Plus className="w-4 h-4" />
@@ -471,6 +504,12 @@ export default function SettingsConsolePage() {
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => openEditUser(u)}
+                            className="px-2.5 py-1 text-[11px] font-bold text-gray-700 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
+                          >
+                            Edit
+                          </button>
                           {!isCurrentActive ? (
                             <>
                               <button
@@ -1015,7 +1054,7 @@ export default function SettingsConsolePage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <h3 className="font-extrabold text-base text-gray-900">Register User Account</h3>
+              <h3 className="font-extrabold text-base text-gray-900">{editingUser ? `Edit User — ${editingUser.name}` : "Register User Account"}</h3>
               <button
                 onClick={() => setIsUserModalOpen(false)}
                 className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
@@ -1083,13 +1122,12 @@ export default function SettingsConsolePage() {
                   onChange={(e) => setUserSite(e.target.value)}
                   className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                 >
-                  <option value="Chenab Textile Mills — Faisalabad">Chenab Textile Mills — Faisalabad</option>
-                  <option value="Punjab Chemical Plant — Sheikhupura">Punjab Chemical Plant — Sheikhupura</option>
-                  <option value="Chanar Sugar Mills — Multan">Chanar Sugar Mills — Multan</option>
-                  <option value="Lahore Dairy & Beverage Plant — Kot Lakhpat">Lahore Dairy & Beverage Plant — Kot Lakhpat</option>
-                  <option value="Indus Processing Zone — Nooriabad, Sindh">Indus Processing Zone — Nooriabad, Sindh</option>
-                  <option value="Punjab Pharma Plant — Sundar Estate, Lahore">Punjab Pharma Plant — Sundar Estate, Lahore</option>
-                  <option value="Sultan Tannery — Kasur">Sultan Tannery — Kasur</option>
+                  {/* Derived live from the fleet (+ sites already assigned to
+                      user accounts, e.g. Head Office) — a newly added site
+                      appears here with no code change. */}
+                  {DemoStore.getSiteOptions(users.map((u) => u.assignedSite)).map((s) => (
+                    <option key={s.siteName} value={s.siteName}>{s.siteName}</option>
+                  ))}
                 </select>
               </div>
 
@@ -1120,7 +1158,7 @@ export default function SettingsConsolePage() {
                   type="submit"
                   className="px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
                 >
-                  Register Account
+                  {editingUser ? "Save Changes" : "Register Account"}
                 </button>
               </div>
             </form>
