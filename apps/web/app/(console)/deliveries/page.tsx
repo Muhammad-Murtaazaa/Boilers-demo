@@ -2,10 +2,10 @@
 
 import { useEffect, useState } from "react";
 import { Panel, DataTable, Button, Input } from "@stoker/ui";
-import { AlertTriangle, Image as ImageIcon, Truck, Scale, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, Image as ImageIcon, Truck, Scale, CheckCircle2, Pencil, Plus } from "lucide-react";
 import { FuelLogisticsDashboard } from "../dashboard/fuel-logistics-dashboard";
 import DeleteButton from "../_components/DeleteButton";
-import { DemoStore, type DemoFuelDispatch } from "../../demo-store";
+import { DemoStore, type DemoFuelDispatch, type DemoSupplier, type DemoBoiler } from "../../demo-store";
 
 // Weighbridge Truck Dispatches — driven by the SAME shared fuel dispatch
 // collection as the Fuel Logistics Dashboard and the field simulator.
@@ -37,9 +37,28 @@ export default function DeliveriesConsolePage() {
   const [fuelItems, setFuelItems] = useState<Array<{ id: string; name: string }>>([]);
   const [confirmError, setConfirmError] = useState("");
 
+  // Add / Edit Dispatch modal (one form; edit is locked once delivered)
+  const [suppliers, setSuppliers] = useState<DemoSupplier[]>([]);
+  const [boilersList, setBoilersList] = useState<DemoBoiler[]>([]);
+  const [showDispatchModal, setShowDispatchModal] = useState(false);
+  const [editingDispatch, setEditingDispatch] = useState<DemoFuelDispatch | null>(null);
+  const [dVendorId, setDVendorId] = useState("");
+  const [dBoilerId, setDBoilerId] = useState("");
+  const [dFuelType, setDFuelType] = useState("Biomass Briquettes (Cotton Stalk)");
+  const [dVehicle, setDVehicle] = useState("");
+  const [dDriver, setDDriver] = useState("");
+  const [dPhone, setDPhone] = useState("+92 300 ");
+  const [dTons, setDTons] = useState("");
+  const [dRate, setDRate] = useState("");
+  const [dMoisture, setDMoisture] = useState("");
+  const [dGcv, setDGcv] = useState("");
+  const [dError, setDError] = useState("");
+
   useEffect(() => {
     const refresh = () => {
       setDispatches(DemoStore.getFuelDispatches());
+      setSuppliers(DemoStore.getSuppliers());
+      setBoilersList(DemoStore.getBoilers());
       setFuelItems(
         DemoStore.getInventory()
           .filter((i) => i.category.toLowerCase().includes("biofuel") || i.category.toLowerCase().includes("fuel"))
@@ -50,6 +69,96 @@ export default function DeliveriesConsolePage() {
     const unsub = DemoStore.subscribe(refresh);
     return () => unsub();
   }, []);
+
+  const openAddDispatch = () => {
+    setEditingDispatch(null);
+    setDVendorId(DemoStore.getSuppliers()[0]?.id ?? "");
+    const firstBoiler = DemoStore.getBoilers()[0];
+    setDBoilerId(firstBoiler?.id ?? "");
+    setDFuelType(firstBoiler?.fuelType ?? "Biomass Briquettes (Cotton Stalk)");
+    setDVehicle("");
+    setDDriver("");
+    setDPhone("+92 300 ");
+    setDTons("");
+    setDRate("");
+    setDMoisture("");
+    setDGcv("");
+    setDError("");
+    setShowDispatchModal(true);
+  };
+
+  const openEditDispatch = (d: DemoFuelDispatch) => {
+    setEditingDispatch(d);
+    setDVendorId(d.vendorId);
+    setDBoilerId(d.boilerId);
+    setDFuelType(d.fuelType);
+    setDVehicle(d.vehicleNo);
+    setDDriver(d.driverName);
+    setDPhone(d.driverPhone);
+    setDTons(String(d.dispatchedTons));
+    setDRate(String(d.ratePerTon));
+    setDMoisture(String(d.moisturePct));
+    setDGcv(String(d.gcvKcalPerKg));
+    setDError("");
+    setShowDispatchModal(true);
+  };
+
+  const handleDispatchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const vendor = suppliers.find((s) => s.id === dVendorId) || suppliers[0];
+    const boiler = boilersList.find((b) => b.id === dBoilerId) || boilersList[0];
+    const tons = parseFloat(dTons) || 0;
+    const rate = parseFloat(dRate) || 0;
+    if (!vendor || !boiler) {
+      setDError("Add a supplier and a boiler first — a dispatch needs both.");
+      return;
+    }
+    if (tons <= 0 || rate <= 0) {
+      setDError("Enter dispatched tons and a rate per ton, both above 0.");
+      return;
+    }
+    if (!dVehicle.trim() || !dDriver.trim()) {
+      setDError("Vehicle number and driver name are required.");
+      return;
+    }
+    const payload = {
+      vendorId: vendor.id,
+      vendorName: vendor.name,
+      fuelType: dFuelType,
+      targetSite: boiler.siteName,
+      boilerId: boiler.id,
+      boilerModel: boiler.model,
+      vehicleNo: dVehicle.trim(),
+      driverName: dDriver.trim(),
+      driverPhone: dPhone.trim(),
+      dispatchedTons: tons,
+      ratePerTon: rate,
+      moisturePct: parseFloat(dMoisture) || 0,
+      gcvKcalPerKg: parseFloat(dGcv) || 0,
+    };
+    if (editingDispatch) {
+      const updated = DemoStore.updateFuelDispatch(editingDispatch.id, payload);
+      if (!updated) {
+        setDError("This dispatch can no longer be edited — it has already been delivered and posted.");
+        return;
+      }
+    } else {
+      const today = new Date().toISOString().slice(0, 10);
+      DemoStore.addFuelDispatch({
+        ...payload,
+        receivedTons: 0,
+        varianceTons: 0,
+        variancePct: 0,
+        totalCostPkr: Math.round(tons * rate),
+        dispatchDate: today,
+        deliveryDate: today,
+        status: "Dispatched",
+        weighbridgeSlipPhotoUrl: "",
+      });
+    }
+    setEditingDispatch(null);
+    setShowDispatchModal(false);
+  };
 
   const delivered = dispatches.filter((d) => d.status === "Delivered & Verified");
   const disputed = dispatches.filter((d) => d.status === "Shortfall Under Dispute");
@@ -157,6 +266,15 @@ export default function DeliveriesConsolePage() {
               <span>Confirm Delivery</span>
             </button>
           )}
+          {(row.status === "In Transit" || row.status === "Dispatched") && (
+            <button
+              onClick={() => openEditDispatch(row)}
+              className="flex items-center gap-1 px-3 min-h-[44px] rounded-full text-xs font-bold bg-white border border-gray-300 text-gray-700 hover:border-[#FF6600] hover:text-[#FF6600]"
+            >
+              <Pencil className="w-3.5 h-3.5" />
+              <span>Edit</span>
+            </button>
+          )}
           <DeleteButton
             recordName={`fuel dispatch — "${row.dispatchNo} (${row.vendorName})"`}
             onDelete={() => DemoStore.deleteFuelDispatch(row.id)}
@@ -199,7 +317,7 @@ export default function DeliveriesConsolePage() {
         <FuelLogisticsDashboard />
       ) : (
         <>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)] font-[family-name:var(--font-display)]">
                 Fuel Logistics & Proof of Arrival
@@ -208,6 +326,10 @@ export default function DeliveriesConsolePage() {
                 Live truck dispatches from the shared fleet data. Shortfalls beyond the Settings tolerance ({DemoStore.getOperationalSettings().tolerancePct}%) are flagged as disputes on confirmation, the received fuel is stocked into Inventory, and the journal posts Dr Fuel Stock / Cr Accounts Payable.
               </p>
             </div>
+            <Button variant="primary" onClick={openAddDispatch} className="flex items-center gap-2 shrink-0">
+              <Plus className="w-4 h-4" />
+              <span>Add Dispatch</span>
+            </Button>
           </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -245,7 +367,7 @@ export default function DeliveriesConsolePage() {
           keyExtractor={(item) => item.id}
         />
         {dispatches.length === 0 && (
-          <p className="text-sm text-gray-500 py-4 text-center">No fuel dispatches yet. Dispatches logged in the Field App simulator appear here automatically.</p>
+          <p className="text-sm text-gray-500 py-4 text-center">No fuel dispatches yet. Use Add Dispatch above to log one — dispatches from the Field App simulator also appear here automatically.</p>
         )}
       </Panel>
 
@@ -309,6 +431,80 @@ export default function DeliveriesConsolePage() {
                 Close
               </Button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Add / Edit Dispatch Modal */}
+      {showDispatchModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4" onClick={(e) => { if (e.target === e.currentTarget) setShowDispatchModal(false); }}>
+          <div className="bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-card)] max-w-lg w-full p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-[var(--line)]">
+              <h2 className="text-base font-bold text-[var(--ink)] font-[family-name:var(--font-display)]">
+                {editingDispatch ? `Edit Dispatch — ${editingDispatch.dispatchNo}` : "Add Fuel Dispatch"}
+              </h2>
+              <button onClick={() => setShowDispatchModal(false)} className="text-xs text-[var(--ink-3)] hover:text-[var(--ink)]" aria-label="Close">✕</button>
+            </div>
+            <form onSubmit={handleDispatchSubmit} className="space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block">
+                  <span className="text-xs font-semibold text-[var(--ink-2)]">Vendor / Supplier</span>
+                  <select value={dVendorId} onChange={(e) => setDVendorId(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm">
+                    {suppliers.map((s) => (
+                      <option key={s.id} value={s.id}>{s.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-xs font-semibold text-[var(--ink-2)]">Destination Boiler (site follows)</span>
+                  <select
+                    value={dBoilerId}
+                    onChange={(e) => {
+                      setDBoilerId(e.target.value);
+                      const b = boilersList.find((x) => x.id === e.target.value);
+                      if (b) setDFuelType(b.fuelType);
+                    }}
+                    className="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm"
+                  >
+                    {boilersList.map((b) => (
+                      <option key={b.id} value={b.id}>{b.code} — {b.model} ({b.siteName})</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label className="block">
+                <span className="text-xs font-semibold text-[var(--ink-2)]">Fuel Type</span>
+                <select value={dFuelType} onChange={(e) => setDFuelType(e.target.value)} className="mt-1 w-full rounded-lg border border-[var(--line)] bg-[var(--surface)] px-3 py-2 text-sm">
+                  {DemoStore.getFuelTypeOptions().map((f) => (
+                    <option key={f} value={f}>{f}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input label="Vehicle No" value={dVehicle} onChange={(e) => setDVehicle(e.target.value)} placeholder="e.g. LEA-24-8811" required />
+                <Input label="Driver Name" value={dDriver} onChange={(e) => setDDriver(e.target.value)} placeholder="e.g. Muhammad Iqbal" required />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Input label="Driver Phone" value={dPhone} onChange={(e) => setDPhone(e.target.value)} />
+                <Input label="Rate per Ton (Rs.)" type="number" step="1" min="0" value={dRate} onChange={(e) => setDRate(e.target.value)} required />
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <Input label="Dispatched Tons" type="number" step="0.1" min="0" value={dTons} onChange={(e) => setDTons(e.target.value)} required />
+                <Input label="Moisture %" type="number" step="0.1" min="0" value={dMoisture} onChange={(e) => setDMoisture(e.target.value)} />
+                <Input label="GCV (kcal/kg)" type="number" step="1" min="0" value={dGcv} onChange={(e) => setDGcv(e.target.value)} />
+              </div>
+              {dTons && dRate && (
+                <p className="text-xs text-[var(--ink-2)]">
+                  Load value: <strong className="text-[var(--ink)]">Rs. {Math.round((parseFloat(dTons) || 0) * (parseFloat(dRate) || 0)).toLocaleString("en-PK")}</strong>
+                  {" "}— the dispatch starts as <strong>Dispatched</strong>; confirm it on arrival to stock the fuel in and post the journal.
+                </p>
+              )}
+              {dError && <p className="text-xs font-semibold text-red-600">{dError}</p>}
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--line)]">
+                <Button type="button" variant="secondary" onClick={() => setShowDispatchModal(false)}>Cancel</Button>
+                <Button type="submit" variant="primary">{editingDispatch ? "Save Changes" : "Add Dispatch"}</Button>
+              </div>
+            </form>
           </div>
         </div>
       )}

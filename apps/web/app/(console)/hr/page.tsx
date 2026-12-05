@@ -74,7 +74,7 @@ export default function HRConsolePage() {
       name,
       role,
       assignedBoilerId: targetBoiler ? targetBoiler.id : "blr-01",
-      assignedSite: targetBoiler ? targetBoiler.siteName : "Chenab Textile Mills — Faisalabad",
+      assignedSite: targetBoiler ? targetBoiler.siteName : (boilers[0]?.siteName ?? "Unassigned"),
       shift,
       status: "active",
       phone: phone || "+92 300 0000000",
