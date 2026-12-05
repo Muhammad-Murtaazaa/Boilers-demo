@@ -77,6 +77,27 @@ export default function SteamProductionPage() {
   const [supervisorName, setSupervisorName] = useState("Tariq Mahmood");
   const [foremanName, setForemanName] = useState("Liam Harper");
   const [shiftNotes, setShiftNotes] = useState("");
+  const [editingRecord, setEditingRecord] = useState<DemoSteamRecord | null>(null);
+  const [logError, setLogError] = useState("");
+
+  const openEditRecord = (rec: DemoSteamRecord) => {
+    setEditingRecord(rec);
+    setSelectedBoilerId(rec.boilerId);
+    setShiftDate(rec.date);
+    setShiftName(rec.shift);
+    setReadingInitial(String(rec.meterReadingInitial));
+    setReadingFinal(String(rec.meterReadingFinal));
+    setSteamPressure(String(rec.steamPressureBar));
+    setSteamTemp(String(rec.steamTemperatureC));
+    setFuelConsumed(String(rec.fuelConsumedTons));
+    setMeterPhoto(rec.meterPhotoUrl);
+    setSteamPhoto(rec.steamPhotoUrl);
+    setSupervisorName(rec.supervisorName);
+    setForemanName(rec.foremanName);
+    setShiftNotes(rec.notes ?? "");
+    setLogError("");
+    setIsLogModalOpen(true);
+  };
 
   // Lightbox Proof Modal
   const [lightboxRecord, setLightboxRecord] = useState<DemoSteamRecord | null>(null);
@@ -112,6 +133,36 @@ export default function SteamProductionPage() {
     e.preventDefault();
     const b = boilers.find((item) => item.id === selectedBoilerId) || boilers[0];
     if (!b) return;
+
+    if (editingRecord) {
+      const updated = DemoStore.updateSteamRecord(editingRecord.id, {
+        date: shiftDate,
+        shift: shiftName,
+        boilerId: b.id,
+        boilerModel: b.model,
+        siteName: b.siteName,
+        meterReadingInitial: parseFloat(readingInitial) || 0,
+        meterReadingFinal: parseFloat(readingFinal) || 0,
+        steamGeneratedTons: calculatedSteam,
+        steamPressureBar: parseFloat(steamPressure) || 0,
+        steamTemperatureC: parseFloat(steamTemp) || 0,
+        fuelConsumedTons: parseFloat(fuelConsumed) || 0,
+        fuelType: b.fuelType,
+        meterPhotoUrl: meterPhoto,
+        steamPhotoUrl: steamPhoto,
+        supervisorName: supervisorName || "Site Supervisor",
+        foremanName: foremanName || "Boiler Foreman",
+        notes: shiftNotes,
+      });
+      if (!updated) {
+        setLogError("This record could not be saved — the final meter reading must be at or above the initial reading, and no value may be negative.");
+        return;
+      }
+      setEditingRecord(null);
+      setIsLogModalOpen(false);
+      setShiftNotes("");
+      return;
+    }
 
     DemoStore.addSteamRecord({
       date: shiftDate,
@@ -188,7 +239,7 @@ export default function SteamProductionPage() {
         </div>
 
         <button
-          onClick={() => setIsLogModalOpen(true)}
+          onClick={() => { setEditingRecord(null); setLogError(""); setIsLogModalOpen(true); }}
           className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm hover:shadow transition-all shrink-0"
         >
           <Camera className="w-4 h-4" />
@@ -486,6 +537,12 @@ export default function SteamProductionPage() {
                       >
                         Inspect Proof
                       </button>
+                      <button
+                        onClick={() => openEditRecord(rec)}
+                        className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
+                      >
+                        Edit
+                      </button>
                       <DeleteButton
                         recordName={`steam record — "${rec.recordNumber}" (${rec.boilerModel}, ${rec.siteName}, ${rec.date})`}
                         onDelete={() => DemoStore.deleteSteamRecord(rec.id)}
@@ -506,7 +563,7 @@ export default function SteamProductionPage() {
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div>
                 <h3 className="font-extrabold text-base text-gray-900">
-                  Log Shift Steam Record & Photo Proofs
+                  {editingRecord ? `Edit Steam Record — ${editingRecord.recordNumber}` : "Log Shift Steam Record & Photo Proofs"}
                 </h3>
                 <p className="text-xs text-gray-500">
                   Record digital flow telemetry and attach required photographic meter & steam proofs.
@@ -751,6 +808,7 @@ export default function SteamProductionPage() {
                 />
               </div>
 
+              {logError && <p className="text-xs font-semibold text-red-600">{logError}</p>}
               <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
                 <button
                   type="button"
@@ -763,7 +821,7 @@ export default function SteamProductionPage() {
                   type="submit"
                   className="px-5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
                 >
-                  Confirm & Submit Shift Record
+                  {editingRecord ? "Save Changes" : "Confirm & Submit Shift Record"}
                 </button>
               </div>
             </form>

@@ -34,6 +34,20 @@ export default function InvoicingPage() {
 
   // Invoice Preview Modal
   const [previewInvoice, setPreviewInvoice] = useState<DemoSteamInvoice | null>(null);
+  const [editingInvoice, setEditingInvoice] = useState<DemoSteamInvoice | null>(null);
+  const [invError, setInvError] = useState("");
+
+  const openEditInvoice = (inv: DemoSteamInvoice) => {
+    setEditingInvoice(inv);
+    setInvBoilerId(inv.boilerId);
+    setInvPeriod(inv.billingPeriod);
+    setInvTonnage(String(inv.steamTonnage));
+    setInvTariff(String(inv.tariffPerTon));
+    setInvSurcharge(String(inv.fuelSurcharge));
+    setInvDueDate(inv.dueDate);
+    setInvError("");
+    setIsModalOpen(true);
+  };
 
   const refreshData = () => {
     setInvoices(DemoStore.getInvoices());
@@ -60,6 +74,31 @@ export default function InvoicingPage() {
     const subtotal = Number((tons * tariff + surcharge).toFixed(2));
     const tax = Number((subtotal * 0.16).toFixed(2));
     const total = Number((subtotal + tax).toFixed(2));
+
+    if (editingInvoice) {
+      const updated = DemoStore.updateInvoice(editingInvoice.id, {
+        clientName: selectedB.clientName,
+        siteName: selectedB.siteName,
+        boilerId: selectedB.id,
+        boilerModel: selectedB.model,
+        billingPeriod: invPeriod,
+        steamTonnage: tons,
+        tariffPerTon: tariff,
+        fuelSurcharge: surcharge,
+        dueDate: invDueDate,
+      });
+      if (!updated) {
+        setInvError(
+          editingInvoice.status === "Paid"
+            ? "This invoice is Paid — its amount is locked because the payment is already posted in the ledgers. Delete and re-issue it to change the amount."
+            : "This invoice could not be saved — the total must be greater than Rs. 0."
+        );
+        return;
+      }
+      setEditingInvoice(null);
+      setIsModalOpen(false);
+      return;
+    }
 
     DemoStore.addInvoice({
       clientName: selectedB.clientName,
@@ -121,7 +160,7 @@ export default function InvoicingPage() {
         </div>
 
         <button
-          onClick={() => setIsModalOpen(true)}
+          onClick={() => { setEditingInvoice(null); setInvError(""); setIsModalOpen(true); }}
           className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm hover:shadow transition-all"
         >
           <Plus className="w-4 h-4" />
@@ -280,6 +319,13 @@ export default function InvoicingPage() {
                           <Eye className="w-4 h-4" />
                         </button>
 
+                        <button
+                          onClick={() => openEditInvoice(inv)}
+                          className="px-2.5 py-1 text-[11px] font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-lg transition-colors"
+                        >
+                          Edit
+                        </button>
+
                         {inv.status !== "Paid" && (
                           <button
                             onClick={() => DemoStore.markInvoicePaid(inv.id)}
@@ -313,7 +359,7 @@ export default function InvoicingPage() {
                 <div className="w-8 h-8 rounded-xl bg-orange-100 text-[#FF6600] flex items-center justify-center">
                   <FileText className="w-4 h-4" />
                 </div>
-                <h2 className="text-lg font-bold text-gray-900">Generate Commercial Steam Bill</h2>
+                <h2 className="text-lg font-bold text-gray-900">{editingInvoice ? `Edit Invoice — ${editingInvoice.invoiceNumber}` : "Generate Commercial Steam Bill"}</h2>
               </div>
               <button
                 onClick={() => setIsModalOpen(false)}
@@ -419,6 +465,12 @@ export default function InvoicingPage() {
                 </div>
               </div>
 
+              {invError && <p className="text-xs font-semibold text-red-600">{invError}</p>}
+              {editingInvoice?.status === "Paid" && (
+                <p className="text-[11px] text-gray-500 bg-gray-50 border border-gray-100 rounded-xl px-3 py-2">
+                  This invoice is Paid: client, period and due date can be corrected, but the amount is locked because the payment is already posted in the ledgers.
+                </p>
+              )}
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
                 <button
                   type="button"
@@ -431,7 +483,7 @@ export default function InvoicingPage() {
                   type="submit"
                   className="px-5 py-2 font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm"
                 >
-                  Issue Commercial Invoice
+                  {editingInvoice ? "Save Changes" : "Issue Commercial Invoice"}
                 </button>
               </div>
             </form>
