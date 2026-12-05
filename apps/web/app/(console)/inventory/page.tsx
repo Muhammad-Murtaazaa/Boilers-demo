@@ -79,7 +79,7 @@ export default function InventoryConsolePage() {
 
   // Modal 4: Month-End Stock-Take
   const [isMonthEndModalOpen, setIsMonthEndModalOpen] = useState(false);
-  const [meSite, setMeSite] = useState("Apex Textile Mills - Sector 4");
+  const [meSite, setMeSite] = useState("Chenab Textile Mills — Faisalabad");
   const [meBoilerModel, setMeBoilerModel] = useState("Thermax SteamMax 5T");
   const [meMonth, setMeMonth] = useState("October 2026");
   const [meFuelType, setMeFuelType] = useState("Rice Husk Bulk (Grade A)");
@@ -1165,11 +1165,11 @@ export default function InventoryConsolePage() {
                   onChange={(e) => setMeSite(e.target.value)}
                   className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                 >
-                  <option value="Apex Textile Mills - Sector 4">Apex Textile Mills - Sector 4</option>
-                  <option value="GreenBio Bio-Refinery Unit 2">GreenBio Bio-Refinery Unit 2</option>
-                  <option value="Prime Mills - Boiler Bay C">Prime Mills - Boiler Bay C</option>
-                  <option value="SunGlow Dairy & Beverage Plant">SunGlow Dairy & Beverage Plant</option>
-                  <option value="Indus Wet Processing Zone">Indus Wet Processing Zone</option>
+                  <option value="Chenab Textile Mills — Faisalabad">Chenab Textile Mills — Faisalabad</option>
+                  <option value="Punjab Chemical Plant — Sheikhupura">Punjab Chemical Plant — Sheikhupura</option>
+                  <option value="Chanar Sugar Mills — Multan">Chanar Sugar Mills — Multan</option>
+                  <option value="Lahore Dairy & Beverage Plant — Kot Lakhpat">Lahore Dairy & Beverage Plant — Kot Lakhpat</option>
+                  <option value="Indus Processing Zone — Nooriabad, Sindh">Indus Processing Zone — Nooriabad, Sindh</option>
                 </select>
               </div>
 
