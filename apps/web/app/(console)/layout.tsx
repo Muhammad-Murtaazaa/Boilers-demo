@@ -10,7 +10,6 @@ import {
   ShoppingBag,
   Boxes,
   FileText,
-  TestTube2,
   Users,
   Building2,
   Receipt,
@@ -83,7 +82,6 @@ const NAV_GROUPS: NavGroup[] = [
     title: "People & Quality",
     items: [
       { href: "/hr", label: "Staff & HR", icon: Users },
-      { href: "/lab", label: "Water Lab", icon: TestTube2 },
       { href: "/settings", label: "System Settings", icon: Settings },
     ],
   },
@@ -125,7 +123,6 @@ const ROLE_SIMPLE_MODULES: Record<string, string[]> = {
     "/steam",
     "/maintenance",
     "/inventory",
-    "/lab",
   ],
   "Accounts & Finance": [
     "/dashboard",
@@ -153,7 +150,6 @@ const ROLE_SIMPLE_MODULES: Record<string, string[]> = {
     "/cash",
     "/ledgers",
     "/hr",
-    "/lab",
     "/settings",
   ],
 };

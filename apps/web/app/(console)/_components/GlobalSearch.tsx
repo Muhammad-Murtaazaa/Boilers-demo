@@ -28,7 +28,6 @@ const PAGES: { href: string; label: string }[] = [
   { href: "/ledgers", label: "Financial Ledgers" },
   { href: "/reports", label: "Reports & Insights" },
   { href: "/hr", label: "Staff & HR" },
-  { href: "/lab", label: "Water Lab" },
   { href: "/settings", label: "System Settings" },
   { href: "/simulator", label: "Field App Simulator" },
 ];
