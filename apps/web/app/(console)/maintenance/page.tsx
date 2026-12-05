@@ -66,10 +66,61 @@ export default function MaintenancePage() {
     return () => unsub();
   }, []);
 
+  const [editingWo, setEditingWo] = useState<DemoWorkOrder | null>(null);
+  const [editingPm, setEditingPm] = useState<DemoPMSchedule | null>(null);
+
+  const openEditWo = (wo: DemoWorkOrder) => {
+    setEditingWo(wo);
+    setWoBoilerId(wo.boilerId);
+    setWoTitle(wo.title);
+    setWoCategory(wo.category);
+    setWoPriority(wo.priority);
+    setWoTech(wo.assignedTech);
+    setWoTargetDate(wo.targetCompletionDate);
+    setWoDescription(wo.description);
+    setWoDowntime(String(wo.downtimeHours));
+    setWoCost(String(wo.estimatedCost));
+    setWoParts(wo.partsUsed ?? "");
+    setIsWoModalOpen(true);
+  };
+
+  const openEditPm = (pm: DemoPMSchedule) => {
+    setEditingPm(pm);
+    setPmBoilerId(pm.boilerId);
+    setPmTaskName(pm.taskName);
+    setPmFrequency(String(pm.frequencyDays));
+    setPmCriticality(pm.criticality);
+    setPmRole(pm.assignedRole);
+    setIsPmModalOpen(true);
+  };
+
   const handleCreateWorkOrder = (e: React.FormEvent) => {
     e.preventDefault();
     const selectedB = boilers.find((b) => b.id === woBoilerId) || boilers[0];
     if (!selectedB) return;
+    if (editingWo) {
+      const updated = DemoStore.updateWorkOrder(editingWo.id, {
+        boilerId: selectedB.id,
+        boilerModel: selectedB.model,
+        siteName: selectedB.siteName,
+        title: woTitle,
+        category: woCategory,
+        priority: woPriority,
+        assignedTech: woTech,
+        targetCompletionDate: woTargetDate,
+        description: woDescription,
+        downtimeHours: parseFloat(woDowntime) || 0,
+        estimatedCost: parseFloat(woCost) || 0,
+        partsUsed: woParts,
+      });
+      if (updated) {
+        setEditingWo(null);
+        setIsWoModalOpen(false);
+        setWoTitle("");
+        setWoDescription("");
+      }
+      return;
+    }
     DemoStore.addWorkOrder({
       boilerId: selectedB.id,
       boilerModel: selectedB.model,
@@ -97,6 +148,24 @@ export default function MaintenancePage() {
     if (!selectedB) return;
     const nextDate = new Date();
     nextDate.setDate(nextDate.getDate() + parseInt(pmFrequency || "30"));
+
+    if (editingPm) {
+      const updated = DemoStore.updatePMSchedule(editingPm.id, {
+        boilerId: selectedB.id,
+        boilerModel: selectedB.model,
+        siteName: selectedB.siteName,
+        taskName: pmTaskName,
+        frequencyDays: parseInt(pmFrequency) || 30,
+        criticality: pmCriticality,
+        assignedRole: pmRole,
+      });
+      if (updated) {
+        setEditingPm(null);
+        setIsPmModalOpen(false);
+        setPmTaskName("");
+      }
+      return;
+    }
 
     DemoStore.addPMSchedule({
       boilerId: selectedB.id,
@@ -159,14 +228,14 @@ export default function MaintenancePage() {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setIsPmModalOpen(true)}
+            onClick={() => { setEditingPm(null); setIsPmModalOpen(true); }}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-gray-700 bg-white hover:bg-gray-50 border border-gray-300 rounded-xl shadow-sm transition-all"
           >
             <Calendar className="w-4 h-4 text-gray-500" />
             <span>Schedule PM</span>
           </button>
           <button
-            onClick={() => setIsWoModalOpen(true)}
+            onClick={() => { setEditingWo(null); setIsWoModalOpen(true); }}
             className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm hover:shadow transition-all"
           >
             <Plus className="w-4 h-4" />
@@ -391,6 +460,13 @@ export default function MaintenancePage() {
                         </span>
                       )}
 
+                      <button
+                        onClick={() => openEditWo(wo)}
+                        className="px-3 py-1.5 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-xl transition-colors"
+                      >
+                        Edit
+                      </button>
+
                       <DeleteButton
                         recordName={`work order — "${wo.code}: ${wo.title} (${wo.boilerModel})"`}
                         onDelete={() => DemoStore.deleteWorkOrder(wo.id)}
@@ -464,10 +540,18 @@ export default function MaintenancePage() {
                         </span>
                       </td>
                       <td className="py-3 px-3">
-                        <DeleteButton
-                          recordName={`PM schedule — "${sc.code}: ${sc.taskName} (${sc.boilerModel})"`}
-                          onDelete={() => DemoStore.deletePMSchedule(sc.id)}
-                        />
+                        <div className="flex items-center gap-1">
+                          <button
+                            onClick={() => openEditPm(sc)}
+                            className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
+                          >
+                            Edit
+                          </button>
+                          <DeleteButton
+                            recordName={`PM schedule — "${sc.code}: ${sc.taskName} (${sc.boilerModel})"`}
+                            onDelete={() => DemoStore.deletePMSchedule(sc.id)}
+                          />
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -573,7 +657,7 @@ export default function MaintenancePage() {
                 <div className="w-8 h-8 rounded-xl bg-orange-100 text-[#FF6600] flex items-center justify-center">
                   <Wrench className="w-4 h-4" />
                 </div>
-                <h2 className="text-lg font-bold text-gray-900">Create Maintenance Work Order</h2>
+                <h2 className="text-lg font-bold text-gray-900">{editingWo ? `Edit Work Order — ${editingWo.code}` : "Create Maintenance Work Order"}</h2>
               </div>
               <button
                 onClick={() => setIsWoModalOpen(false)}
@@ -738,7 +822,7 @@ export default function MaintenancePage() {
                 <div className="w-8 h-8 rounded-xl bg-orange-100 text-[#FF6600] flex items-center justify-center">
                   <Calendar className="w-4 h-4" />
                 </div>
-                <h2 className="text-lg font-bold text-gray-900">Add Preventive Routine</h2>
+                <h2 className="text-lg font-bold text-gray-900">{editingPm ? `Edit Preventive Routine — ${editingPm.code}` : "Add Preventive Routine"}</h2>
               </div>
               <button
                 onClick={() => setIsPmModalOpen(false)}

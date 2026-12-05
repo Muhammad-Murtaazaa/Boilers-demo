@@ -21,6 +21,7 @@ import {
   LifeBuoy,
   ArrowRight,
   BarChart3,
+  Building2,
 } from "lucide-react";
 import { DemoStore, DemoBoiler, DemoExpense } from "../../demo-store";
 import DeleteButton from "../_components/DeleteButton";
@@ -61,6 +62,13 @@ const QUICK_ACTIONS = [
     desc: "Log a biomass fuel truck arrival",
     icon: Truck,
     classes: "bg-amber-50 text-amber-600 border-amber-200",
+  },
+  {
+    href: "/sites",
+    label: "Add Site",
+    desc: "Register a new client site and its first boiler",
+    icon: Building2,
+    classes: "bg-teal-50 text-teal-600 border-teal-200",
   },
   {
     href: "/reports",
