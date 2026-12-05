@@ -15,7 +15,7 @@ export default function DeleteButton({
   onDelete,
   iconOnly = false,
 }: {
-  /** Human name of the record, e.g. `expense — "Fuel for Apex, Rs. 5,000"`. */
+  /** Human name of the record, e.g. `expense — "Fuel for Chenab, Rs. 5,000"`. */
   recordName: string;
   onDelete: () => void;
   iconOnly?: boolean;

@@ -61,7 +61,7 @@ export default function SettingsConsolePage() {
   const [userName, setUserName] = useState("");
   const [userEmail, setUserEmail] = useState("");
   const [userRole, setUserRole] = useState<DemoUserAccount["role"]>("Boiler Foreman");
-  const [userSite, setUserSite] = useState("Apex Textile Mills - Sector 4");
+  const [userSite, setUserSite] = useState("Chenab Textile Mills — Faisalabad");
   const [userBoilerId, setUserBoilerId] = useState("");
   const [userPhone, setUserPhone] = useState("+92 300 ");
 
@@ -1083,13 +1083,13 @@ export default function SettingsConsolePage() {
                   onChange={(e) => setUserSite(e.target.value)}
                   className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                 >
-                  <option value="Apex Textile Mills - Sector 4">Apex Textile Mills - Sector 4</option>
-                  <option value="GreenBio Bio-Refinery Unit 2">GreenBio Bio-Refinery Unit 2</option>
-                  <option value="Prime Mills - Boiler Bay C">Prime Mills - Boiler Bay C</option>
-                  <option value="SunGlow Dairy & Beverage Plant">SunGlow Dairy & Beverage Plant</option>
-                  <option value="Indus Wet Processing Zone">Indus Wet Processing Zone</option>
-                  <option value="National Pharma Clean Steam Site">National Pharma Clean Steam Site</option>
-                  <option value="Sultan Tannery Boiler House">Sultan Tannery Boiler House</option>
+                  <option value="Chenab Textile Mills — Faisalabad">Chenab Textile Mills — Faisalabad</option>
+                  <option value="Punjab Chemical Plant — Sheikhupura">Punjab Chemical Plant — Sheikhupura</option>
+                  <option value="Chanar Sugar Mills — Multan">Chanar Sugar Mills — Multan</option>
+                  <option value="Lahore Dairy & Beverage Plant — Kot Lakhpat">Lahore Dairy & Beverage Plant — Kot Lakhpat</option>
+                  <option value="Indus Processing Zone — Nooriabad, Sindh">Indus Processing Zone — Nooriabad, Sindh</option>
+                  <option value="Punjab Pharma Plant — Sundar Estate, Lahore">Punjab Pharma Plant — Sundar Estate, Lahore</option>
+                  <option value="Sultan Tannery — Kasur">Sultan Tannery — Kasur</option>
                 </select>
               </div>
 
