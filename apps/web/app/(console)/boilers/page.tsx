@@ -200,7 +200,7 @@ export default function BoilersConsolePage() {
                   label="Client Name"
                   value={clientName}
                   onChange={(e) => setClientName(e.target.value)}
-                  placeholder="e.g. Apex Textiles Ltd"
+                  placeholder="e.g. Chenab Textile Mills Ltd"
                 />
                 <Input
                   label="Capacity (TPH Steam)"
@@ -216,7 +216,7 @@ export default function BoilersConsolePage() {
                 label="Site Name"
                 value={siteName}
                 onChange={(e) => setSiteName(e.target.value)}
-                placeholder="e.g. Apex Textile Mills - Sector 4"
+                placeholder="e.g. Chenab Textile Mills — Faisalabad"
                 required
               />
               <Input

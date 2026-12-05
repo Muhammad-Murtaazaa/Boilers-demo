@@ -83,7 +83,7 @@ export function FuelLogisticsDashboard() {
 
   // Month-end figures use ONE audit period: the month with the most site
   // reconciliations. Summing every record mixed two periods and counted
-  // Apex Textile twice, which produced a negative "computed closing stock".
+  // Chenab Textile twice, which produced a negative "computed closing stock".
   const monthCounts = new Map<string, number>();
   for (const m of monthEndList) monthCounts.set(m.month, (monthCounts.get(m.month) ?? 0) + 1);
   const auditMonth = Array.from(monthCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ?? "";
