@@ -170,7 +170,7 @@ export default function ExpensesConsolePage() {
       date: new Date().toISOString().slice(0, 10),
       month: vchMonth,
       type: vchType,
-      payee: vchPayee || "Apex Operations Crew",
+      payee: vchPayee || "Chenab Operations Crew",
       amount: parseFloat(vchAmount) || 0,
       category: vchCategory,
       siteName: b ? b.siteName : "Central Enterprise Fleet",
