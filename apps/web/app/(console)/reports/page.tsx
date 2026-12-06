@@ -14,14 +14,18 @@ import {
   HelpCircle,
   Printer,
   Receipt,
+  Truck,
   Users,
   Wrench,
   type LucideIcon,
 } from "lucide-react";
 import {
   DemoStore,
+  dispatchVerification,
+  steamShiftShort,
   type DemoBoiler,
   type DemoExpense,
+  type DemoFuelDispatch,
   type DemoInventoryItem,
   type DemoJournalEntry,
   type DemoPMSchedule,
@@ -29,6 +33,8 @@ import {
   type DemoStaffSalary,
   type DemoSteamInvoice,
   type DemoSteamRecord,
+  type DemoSupplier,
+  type DemoVendorPayment,
   type DemoVoucher,
   type DemoWorkOrder,
   type DemoWorker,
@@ -183,7 +189,8 @@ type ReportId =
   | "staff"
   | "inventory"
   | "financial"
-  | "sites";
+  | "sites"
+  | "vendors";
 
 interface Kpi {
   label: string;
@@ -265,6 +272,9 @@ export default function ReportsPage() {
   const salaries: DemoStaffSalary[] = DemoStore.getStaffSalaries();
   const journalEntries: DemoJournalEntry[] = DemoStore.getJournalEntries();
   const snapshots: DemoReportSnapshot[] = DemoStore.getReportSnapshots();
+  const suppliers: DemoSupplier[] = DemoStore.getSuppliers();
+  const vendorPayments: DemoVendorPayment[] = DemoStore.getVendorPayments();
+  const dispatchesAll: DemoFuelDispatch[] = DemoStore.getFuelDispatches();
 
   /* Period-filtered sets (shared by the report builder) */
   const expP = expenses.filter((e) => inPeriod(e, period));
@@ -389,6 +399,15 @@ export default function ReportsPage() {
       headline: topSiteAll ? topSiteAll.label : "—",
       headlineSub: topSiteAll ? `${fmtRs(topSiteAll.value)} total cost` : "No site costs yet",
     },
+    {
+      id: "vendors",
+      icon: Truck,
+      tint: "bg-cyan-50 text-cyan-600 border-cyan-100",
+      question: "What do we owe our fuel vendors?",
+      desc: "Every approved load bought from each vendor, the payments made, and the balance still owed.",
+      headline: fmtRs(suppliers.reduce((s, sup) => s + DemoStore.getVendorOutstanding(sup.id), 0)),
+      headlineSub: "still owed across all vendors",
+    },
   ];
 
   /* ---------------- Dimension filter options per report ---------------- */
@@ -409,6 +428,8 @@ export default function ReportsPage() {
         return uniq(inventory.map((i) => i.status));
       case "financial":
         return ["Invoices", "Expenses", "Vouchers", "Salaries"];
+      case "vendors":
+        return uniq(suppliers.map((s) => s.name));
       default:
         return [];
     }
@@ -430,6 +451,8 @@ export default function ReportsPage() {
         return "Status";
       case "financial":
         return "Type";
+      case "vendors":
+        return "Vendor";
       default:
         return "";
     }
@@ -500,6 +523,43 @@ export default function ReportsPage() {
                   />
                 </ChartCard>
               </div>
+              <div className="lg:col-span-2">
+                <ChartCard title="Category totals — expense head by head">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[10px]">
+                          <th className="py-2 pr-3">Expense head (category)</th>
+                          <th className="py-2 px-3 text-right">Records</th>
+                          <th className="py-2 px-3 text-right">Total</th>
+                          <th className="py-2 pl-3 text-right">Share</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {byCat.map((c) => {
+                          const count = f.filter((e) => e.category === c.label).length;
+                          return (
+                            <tr key={c.label}>
+                              <td className="py-2 pr-3 font-semibold text-gray-800">{c.label}</td>
+                              <td className="py-2 px-3 text-right text-gray-600">{count}</td>
+                              <td className="py-2 px-3 text-right font-bold text-gray-900">{fmtRs(c.value)}</td>
+                              <td className="py-2 pl-3 text-right text-gray-600">
+                                {total > 0 ? `${((c.value / total) * 100).toFixed(1)}%` : "—"}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                        <tr className="font-black text-gray-900">
+                          <td className="py-2 pr-3">All heads</td>
+                          <td className="py-2 px-3 text-right">{f.length}</td>
+                          <td className="py-2 px-3 text-right">{fmtRs(total)}</td>
+                          <td className="py-2 pl-3 text-right">100%</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </ChartCard>
+              </div>
             </div>
           ),
         };
@@ -558,6 +618,7 @@ export default function ReportsPage() {
         const fuelTons = sumBy(f, (s) => s.fuelConsumedTons);
         const avgPressure = f.length ? sumBy(f, (s) => s.steamPressureBar) / f.length : 0;
         const byBoiler = groupSum(f, (s) => s.boilerModel, (s) => s.steamGeneratedTons);
+        const byShift = groupSum(f, (s) => steamShiftShort(s.shift), (s) => s.steamGeneratedTons);
         return {
           title: "How much steam did we make? — Steam production",
           summary:
@@ -602,6 +663,14 @@ export default function ReportsPage() {
                   hint="The longest bar is the boiler that produced the most steam."
                 />
               </ChartCard>
+              <div className="lg:col-span-2">
+                <ChartCard title="Steam by shift">
+                  <BarChart
+                    data={byShift.map((d) => ({ ...d, display: fmtTons(d.value) }))}
+                    hint="Steam made on the Morning, Evening and Night shifts — compare which shift produces the most."
+                  />
+                </ChartCard>
+              </div>
             </div>
           ),
         };
@@ -837,6 +906,81 @@ export default function ReportsPage() {
                 <LineChart
                   data={bucketByDay(jeP, (j) => j.debitAmount, fmtRs)}
                   hint="Each dot is one day's total journal debit postings."
+                />
+              </ChartCard>
+            </div>
+          ),
+        };
+      }
+
+      case "vendors": {
+        // Vendor report: approved loads bought + payments made, per vendor
+        // or all vendors. Pending/rejected field entries never appear —
+        // they are not purchases until the office approves them.
+        const vendorSet = suppliers.filter((s) => dim === "All" || s.name === dim);
+        const vendorIds = new Set(vendorSet.map((s) => s.id));
+        const loads = dispatchesAll.filter(
+          (d) =>
+            dispatchVerification(d) === "approved" &&
+            vendorIds.has(d.vendorId) &&
+            inPeriod({ date: d.deliveryDate || d.dispatchDate }, period)
+        );
+        const pays = vendorPayments.filter(
+          (p) => vendorIds.has(p.supplierId) && inPeriod({ date: p.date, timestamp: p.timestamp }, period)
+        );
+        const purchased = sumBy(loads, (d) => d.totalCostPkr);
+        const paid = sumBy(pays, (p) => p.amount);
+        const outstanding = vendorSet.reduce((s, sup) => s + DemoStore.getVendorOutstanding(sup.id), 0);
+        type VRow = { date: string; cells: string[] };
+        const loadRows: VRow[] = loads.map((d) => ({
+          date: d.deliveryDate || d.dispatchDate,
+          cells: [
+            d.deliveryDate || d.dispatchDate,
+            "Load",
+            d.dispatchNo,
+            d.vendorName,
+            `${d.vehicleNo} · ${d.fuelType}`,
+            fmtNum(d.dispatchedTons),
+            fmtRs(d.ratePerTon),
+            fmtRs(d.totalCostPkr),
+          ],
+        }));
+        const payRows: VRow[] = pays.map((p) => ({
+          date: p.date,
+          cells: [
+            p.date,
+            "Payment",
+            p.paymentNo,
+            p.supplierName,
+            p.method === "bank" ? `Cheque ${p.chequeNo ?? ""} · A/C ${p.bankAccountCode ?? ""}` : "Cash",
+            "—",
+            "—",
+            `− ${fmtRs(p.amount)}`,
+          ],
+        }));
+        const merged = [...loadRows, ...payRows].sort((a, b) => a.date.localeCompare(b.date));
+        const byVendor = groupSum(loads, (d) => d.vendorName, (d) => d.totalCostPkr);
+        return {
+          title: "What do we owe our fuel vendors? — Vendors",
+          summary:
+            loads.length === 0 && pays.length === 0
+              ? EMPTY_SUMMARY
+              : `In this period you bought ${fmtRs(purchased)} of fuel across ${loads.length} approved load${loads.length === 1 ? "" : "s"} and paid out ${fmtRs(paid)}. Across ${dim === "All" ? "all vendors" : dim}, ${fmtRs(outstanding)} is still owed.`,
+          kpis: [
+            { label: "Total purchased", value: fmtRs(purchased) },
+            { label: "Total paid", value: fmtRs(paid) },
+            { label: "Outstanding balance", value: fmtRs(outstanding) },
+            { label: "Loads", value: String(loads.length) },
+          ],
+          headers: ["Date", "Type", "Ref", "Vendor", "Vehicle / Item / Cheque", "Tons", "Rate / t", "Amount"],
+          rows: merged.map((r, i) => ({ key: `v-${i}`, cells: r.cells })),
+          hasDelete: false,
+          charts: (
+            <div className="grid grid-cols-1 gap-4">
+              <ChartCard title="Purchases by vendor">
+                <BarChart
+                  data={byVendor.map((d) => ({ ...d, display: fmtRs(d.value) }))}
+                  hint="Approved loads only — the longest bar is the vendor you buy the most fuel from."
                 />
               </ChartCard>
             </div>
