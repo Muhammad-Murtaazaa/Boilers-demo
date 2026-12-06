@@ -25,14 +25,43 @@ import {
 } from "lucide-react";
 import {
   DemoStore,
+  dispatchVerification,
   DemoJournalEntry,
   DemoLedgerAccount,
+  DemoSupplier,
+  DemoSteamInvoice,
+  DemoVendorPayment,
+  DemoFuelDispatch,
 } from "../../demo-store";
+import VendorPaymentModal from "../_components/VendorPaymentModal";
+
+const fmtRs = (n: number) => `Rs. ${n.toLocaleString("en-PK")}`;
+
+function downloadCsv(filename: string, rows: string[][]) {
+  const csv = rows
+    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
+    .join("\n");
+  const blob = new Blob([csv], { type: "text/csv" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
 export default function LedgersConsolePage() {
-  const [activeTab, setActiveTab] = useState<"JOURNAL" | "ACCOUNTS" | "TRIAL_BALANCE">("JOURNAL");
+  const [activeTab, setActiveTab] = useState<"JOURNAL" | "ACCOUNTS" | "TRIAL_BALANCE" | "VENDORS" | "CLIENTS" | "BANK">("JOURNAL");
   const [journalEntries, setJournalEntries] = useState<DemoJournalEntry[]>([]);
   const [accounts, setAccounts] = useState<DemoLedgerAccount[]>([]);
+  const [suppliers, setSuppliers] = useState<DemoSupplier[]>([]);
+  const [invoices, setInvoices] = useState<DemoSteamInvoice[]>([]);
+  const [vendorPayments, setVendorPayments] = useState<DemoVendorPayment[]>([]);
+  const [dispatches, setDispatches] = useState<DemoFuelDispatch[]>([]);
+  const [selectedVendorId, setSelectedVendorId] = useState<string>("");
+  const [selectedClientName, setSelectedClientName] = useState<string>("");
+  const [selectedBankCode, setSelectedBankCode] = useState<string>("1030");
+  const [payingSupplier, setPayingSupplier] = useState<DemoSupplier | null>(null);
   const [selectedAccountCode, setSelectedAccountCode] = useState<string>("1050");
   const [searchQuery, setSearchQuery] = useState("");
   const [sourceTypeFilter, setSourceTypeFilter] = useState<string>("All");
@@ -54,6 +83,12 @@ export default function LedgersConsolePage() {
   const refreshData = () => {
     setJournalEntries(DemoStore.getJournalEntries());
     setAccounts(DemoStore.getLedgerAccounts());
+    setSuppliers(DemoStore.getSuppliers());
+    setInvoices(DemoStore.getInvoices());
+    setVendorPayments(DemoStore.getVendorPayments());
+    setDispatches(DemoStore.getFuelDispatches());
+    setSelectedVendorId((prev) => prev || DemoStore.getSuppliers()[0]?.id || "");
+    setSelectedClientName((prev) => prev || DemoStore.getClientSettings()[0]?.clientName || "");
   };
 
   useEffect(() => {
@@ -102,6 +137,92 @@ export default function LedgersConsolePage() {
       }, 0)
     : 0;
   const statementOpening = activeAccount ? activeAccount.balance - statementNet : 0;
+
+  // ---- Vendor ledger statement (approved loads in, payments out) ----
+  type StmtRow = { date: string; ref: string; desc: string; detail?: string; amount: number };
+  const activeSupplier = suppliers.find((s) => s.id === selectedVendorId) || suppliers[0];
+  const vendorRows: StmtRow[] = activeSupplier
+    ? [
+        ...dispatches
+          .filter((d) => d.vendorId === activeSupplier.id && dispatchVerification(d) === "approved")
+          .map((d) => ({
+            date: d.deliveryDate || d.dispatchDate,
+            ref: d.dispatchNo,
+            desc: `${d.fuelType} — vehicle ${d.vehicleNo}`,
+            detail: `${d.dispatchedTons} t @ ${fmtRs(d.ratePerTon)}/t · ${d.targetSite}`,
+            amount: d.totalCostPkr,
+          })),
+        ...vendorPayments
+          .filter((p) => p.supplierId === activeSupplier.id)
+          .map((p) => ({
+            date: p.date,
+            ref: p.paymentNo,
+            desc: p.method === "bank" ? `Payment by cheque ${p.chequeNo ?? ""}` : "Cash payment",
+            detail: p.note || (p.method === "bank" ? `Paid from account ${p.bankAccountCode ?? ""}` : "Paid from cash (1010)"),
+            amount: -p.amount,
+          })),
+      ].sort((a, b) => a.date.localeCompare(b.date))
+    : [];
+  let vRun = 0;
+  const vendorStatement = vendorRows.map((r) => { vRun += r.amount; return { ...r, balance: vRun }; });
+  const vendorLoadsTotal = vendorRows.filter((r) => r.amount > 0).reduce((s, r) => s + r.amount, 0);
+  const vendorPaidTotal = -vendorRows.filter((r) => r.amount < 0).reduce((s, r) => s + r.amount, 0);
+
+  // ---- Client steam ledger statement (bills in, receipts out) ----
+  const clientNames = Array.from(
+    new Set([...DemoStore.getClientSettings().map((c) => c.clientName), ...invoices.map((i) => i.clientName)])
+  );
+  const activeClient = selectedClientName || clientNames[0] || "";
+  const clientInvoices = invoices.filter((i) => i.clientName === activeClient);
+  const clientRows: StmtRow[] = [
+    ...clientInvoices.map((i) => ({
+      date: i.dueDate,
+      ref: i.invoiceNumber,
+      desc: `Steam bill — ${i.steamTonnage.toLocaleString("en-PK")} t @ ${fmtRs(i.tariffPerTon)}/t`,
+      detail: `Tax ${i.taxPercent ?? 16}%${i.taxBearer === "company" ? " (included in tariff)" : ""} · ${i.status}`,
+      amount: i.totalAmount,
+    })),
+    ...clientInvoices
+      .filter((i) => i.status === "Paid" && i.paidDate)
+      .map((i) => ({
+        date: i.paidDate as string,
+        ref: i.invoiceNumber,
+        desc: i.paymentMethod === "Bank" ? `Payment received by cheque ${i.paymentChequeNo ?? ""}` : "Payment received (cash)",
+        detail: i.paymentMethod === "Bank" ? `Into account ${i.paymentAccountCode ?? ""}` : "Into cash (1010)",
+        amount: -i.totalAmount,
+      })),
+  ].sort((a, b) => a.date.localeCompare(b.date));
+  let cRun = 0;
+  const clientStatement = clientRows.map((r) => { cRun += r.amount; return { ...r, balance: cRun }; });
+  const clientBilledTotal = clientRows.filter((r) => r.amount > 0).reduce((s, r) => s + r.amount, 0);
+  const clientReceivedTotal = -clientRows.filter((r) => r.amount < 0).reduce((s, r) => s + r.amount, 0);
+
+  // ---- Bank & cash statement (from journal entries, statement-style) ----
+  const bankAccounts = accounts.filter(
+    (a) =>
+      a.code === "1030" ||
+      a.name.toLowerCase().includes("bank") ||
+      a.name.toLowerCase().includes("petty cash") ||
+      a.name.toLowerCase().includes("float")
+  );
+  const activeBank = bankAccounts.find((a) => a.code === selectedBankCode) || bankAccounts[0];
+  const bankEntries = activeBank
+    ? journalEntries
+        .filter((je) => je.debitAccountCode === activeBank.code || je.creditAccountCode === activeBank.code)
+        .slice()
+        .sort((a, b) => (a.date === b.date ? a.timestamp.localeCompare(b.timestamp) : a.date.localeCompare(b.date)))
+    : [];
+  const bankNet = activeBank
+    ? bankEntries.reduce((s, je) => s + (je.debitAccountCode === activeBank.code ? je.debitAmount : -je.creditAmount), 0)
+    : 0;
+  const bankOpening = activeBank ? activeBank.balance - bankNet : 0;
+  let bRun = bankOpening;
+  const bankStatement = bankEntries.map((je) => {
+    const dr = je.debitAccountCode === activeBank?.code ? je.debitAmount : 0;
+    const cr = je.creditAccountCode === activeBank?.code ? je.creditAmount : 0;
+    bRun += dr - cr;
+    return { je, dr, cr, balance: bRun };
+  });
 
   const handleCreateJv = (e: React.FormEvent) => {
     e.preventDefault();
@@ -288,6 +409,42 @@ export default function LedgersConsolePage() {
         >
           <ShieldCheck className="w-4 h-4" />
           <span>Trial Balance Audit</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("VENDORS")}
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
+            activeTab === "VENDORS"
+              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
+              : "border-transparent text-gray-600 hover:text-gray-900"
+          }`}
+        >
+          <Truck className="w-4 h-4" />
+          <span>Vendor Ledgers</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("CLIENTS")}
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
+            activeTab === "CLIENTS"
+              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
+              : "border-transparent text-gray-600 hover:text-gray-900"
+          }`}
+        >
+          <Users className="w-4 h-4" />
+          <span>Client Ledgers</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("BANK")}
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
+            activeTab === "BANK"
+              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
+              : "border-transparent text-gray-600 hover:text-gray-900"
+          }`}
+        >
+          <Building2 className="w-4 h-4" />
+          <span>Bank &amp; Cash Statements</span>
         </button>
       </div>
 
@@ -639,6 +796,336 @@ export default function LedgersConsolePage() {
           </div>
         </div>
       )}
+
+      {/* TAB 4: VENDOR LEDGERS */}
+      {activeTab === "VENDORS" && (
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-4 space-y-3">
+            <div className="pb-2 border-b border-gray-100">
+              <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">Fuel Vendors ({suppliers.length})</span>
+              <p className="text-[11px] text-gray-400 mt-0.5">Pick a vendor to see everything we bought from them and everything we paid.</p>
+            </div>
+            <div className="space-y-1.5">
+              {suppliers.map((sup) => {
+                const owed = DemoStore.getVendorOutstanding(sup.id);
+                const isSel = activeSupplier?.id === sup.id;
+                return (
+                  <button
+                    key={sup.id}
+                    onClick={() => setSelectedVendorId(sup.id)}
+                    className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2 ${
+                      isSel ? "bg-orange-50 border-orange-300 shadow-2xs" : "bg-gray-50/60 hover:bg-white border-gray-200/80"
+                    }`}
+                  >
+                    <div>
+                      <div className="font-bold text-xs text-gray-900">{sup.name}</div>
+                      <div className="text-[10px] text-gray-500 font-semibold mt-0.5">
+                        {sup.category} · usual rate {sup.defaultRatePerTon ? `${fmtRs(sup.defaultRatePerTon)}/t` : "—"}
+                      </div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono font-black text-xs text-gray-900">{fmtRs(owed)}</div>
+                      <span className="text-[9px] font-bold uppercase text-amber-600">We owe</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-200/80 shadow-sm p-6 space-y-4">
+            {activeSupplier && (
+              <>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 gap-3">
+                  <div>
+                    <h2 className="text-lg font-black text-gray-900">{activeSupplier.name} — Vendor Ledger</h2>
+                    <p className="text-xs text-gray-500">
+                      Every approved load we took from them, every payment we made. Pending field entries appear only after the office approves them.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      onClick={() => window.print()}
+                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
+                    >
+                      <Printer className="w-3.5 h-3.5" /> Print
+                    </button>
+                    <button
+                      onClick={() =>
+                        downloadCsv(`vendor-ledger-${activeSupplier.id}.csv`, [
+                          ["Date", "Ref", "Description", "Detail", "Amount (Rs.)", "Balance Owed (Rs.)"],
+                          ...vendorStatement.map((r) => [r.date, r.ref, r.desc, r.detail ?? "", String(r.amount), String(r.balance)]),
+                        ])
+                      }
+                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
+                    >
+                      <Download className="w-3.5 h-3.5" /> CSV
+                    </button>
+                    <button
+                      onClick={() => setPayingSupplier(activeSupplier)}
+                      className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#e05a00] rounded-xl"
+                    >
+                      <DollarSign className="w-3.5 h-3.5" /> Record Payment
+                    </button>
+                  </div>
+                </div>
+
+                {vendorStatement.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-gray-500 border border-dashed rounded-xl">
+                    No approved loads or payments for this vendor yet.
+                  </div>
+                ) : (
+                  <div className="border border-gray-200 rounded-xl overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase">
+                        <tr>
+                          <th className="py-2.5 px-3">Date &amp; Ref</th>
+                          <th className="py-2.5 px-3">Load / Payment</th>
+                          <th className="py-2.5 px-3 text-right">Load Amount</th>
+                          <th className="py-2.5 px-3 text-right">Paid</th>
+                          <th className="py-2.5 px-3 text-right">Balance Owed</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {vendorStatement.map((r, idx) => (
+                          <tr key={idx} className="hover:bg-gray-50/80">
+                            <td className="py-2.5 px-3">
+                              <div className="font-bold text-gray-900">{r.date}</div>
+                              <div className="text-[10px] text-gray-400 font-mono">{r.ref}</div>
+                            </td>
+                            <td className="py-2.5 px-3">
+                              <div className="font-semibold text-gray-800">{r.desc}</div>
+                              {r.detail && <div className="text-[10px] text-gray-500 mt-0.5">{r.detail}</div>}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-900">
+                              {r.amount > 0 ? fmtRs(r.amount) : "—"}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
+                              {r.amount < 0 ? fmtRs(-r.amount) : "—"}
+                            </td>
+                            <td className="py-2.5 px-3 text-right font-mono font-black text-gray-900">{fmtRs(r.balance)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot className="bg-[#F8F9FB] border-t-2 border-gray-300 font-mono font-black text-xs">
+                        <tr>
+                          <td className="py-3 px-3 font-sans" colSpan={2}>Totals — loads {fmtRs(vendorLoadsTotal)} · paid {fmtRs(vendorPaidTotal)}</td>
+                          <td className="py-3 px-3 text-right">{fmtRs(vendorLoadsTotal)}</td>
+                          <td className="py-3 px-3 text-right">{fmtRs(vendorPaidTotal)}</td>
+                          <td className="py-3 px-3 text-right text-[#FF6600]">{fmtRs(vRun)}</td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: CLIENT LEDGERS */}
+      {activeTab === "CLIENTS" && (
+        <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 gap-3">
+            <div>
+              <h2 className="text-lg font-black text-gray-900">Client Steam Ledger</h2>
+              <p className="text-xs text-gray-500">Every steam bill we sent this client and every payment they made — the running balance is what they still owe us.</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <select
+                value={activeClient}
+                onChange={(e) => setSelectedClientName(e.target.value)}
+                className="px-3 py-2 text-xs font-semibold border border-gray-200 rounded-xl bg-white focus:outline-none focus:border-[#FF6600]"
+              >
+                {clientNames.map((n) => (
+                  <option key={n} value={n}>{n}</option>
+                ))}
+              </select>
+              <button
+                onClick={() => window.print()}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+              <button
+                onClick={() =>
+                  downloadCsv(`client-ledger.csv`, [
+                    ["Date", "Ref", "Description", "Detail", "Amount (Rs.)", "Balance Owed To Us (Rs.)"],
+                    ...clientStatement.map((r) => [r.date, r.ref, r.desc, r.detail ?? "", String(r.amount), String(r.balance)]),
+                  ])
+                }
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
+              >
+                <Download className="w-3.5 h-3.5" /> CSV
+              </button>
+            </div>
+          </div>
+
+          {(() => {
+            const cs = DemoStore.getClientSetting(activeClient);
+            return cs ? (
+              <p className="text-xs text-gray-500">
+                Agreed setup: steam tariff <strong className="text-gray-800">{fmtRs(cs.steamTariff)}/t</strong> · tax{" "}
+                <strong className="text-gray-800">{cs.taxPercent}%</strong> · tax{" "}
+                <strong className="text-gray-800">{cs.taxBearer === "company" ? "included in the tariff (we bear it)" : "added on top (client bears it)"}</strong>{" "}
+                — change it in Settings → Client Rates &amp; Tax.
+              </p>
+            ) : null;
+          })()}
+
+          {clientStatement.length === 0 ? (
+            <div className="p-8 text-center text-xs text-gray-500 border border-dashed rounded-xl">
+              No steam bills for this client yet. Bills appear here as soon as an invoice is issued from Invoicing.
+            </div>
+          ) : (
+            <div className="border border-gray-200 rounded-xl overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase">
+                  <tr>
+                    <th className="py-2.5 px-3">Date &amp; Ref</th>
+                    <th className="py-2.5 px-3">Bill / Payment</th>
+                    <th className="py-2.5 px-3 text-right">Billed</th>
+                    <th className="py-2.5 px-3 text-right">Received</th>
+                    <th className="py-2.5 px-3 text-right">They Owe Us</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {clientStatement.map((r, idx) => (
+                    <tr key={idx} className="hover:bg-gray-50/80">
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-gray-900">{r.date}</div>
+                        <div className="text-[10px] text-gray-400 font-mono">{r.ref}</div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="font-semibold text-gray-800">{r.desc}</div>
+                        {r.detail && <div className="text-[10px] text-gray-500 mt-0.5">{r.detail}</div>}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-900">{r.amount > 0 ? fmtRs(r.amount) : "—"}</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">{r.amount < 0 ? fmtRs(-r.amount) : "—"}</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-black text-gray-900">{fmtRs(r.balance)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot className="bg-[#F8F9FB] border-t-2 border-gray-300 font-mono font-black text-xs">
+                  <tr>
+                    <td className="py-3 px-3 font-sans" colSpan={2}>Totals — billed {fmtRs(clientBilledTotal)} · received {fmtRs(clientReceivedTotal)}</td>
+                    <td className="py-3 px-3 text-right">{fmtRs(clientBilledTotal)}</td>
+                    <td className="py-3 px-3 text-right">{fmtRs(clientReceivedTotal)}</td>
+                    <td className="py-3 px-3 text-right text-[#FF6600]">{fmtRs(cRun)}</td>
+                  </tr>
+                </tfoot>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 6: BANK & CASH STATEMENTS */}
+      {activeTab === "BANK" && (
+        <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 gap-3">
+            <div>
+              <h2 className="text-lg font-black text-gray-900">Bank &amp; Cash Statement</h2>
+              <p className="text-xs text-gray-500">Reads like a bank statement: every receipt in and payment out, with the cheque number and the party, and a running balance.</p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <select
+                value={activeBank?.code ?? ""}
+                onChange={(e) => setSelectedBankCode(e.target.value)}
+                className="px-3 py-2 text-xs font-semibold border border-gray-200 rounded-xl bg-white focus:outline-none focus:border-[#FF6600]"
+              >
+                {bankAccounts.map((a) => (
+                  <option key={a.code} value={a.code}>{a.code} — {a.name}</option>
+                ))}
+              </select>
+              <button
+                onClick={() => window.print()}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
+              >
+                <Printer className="w-3.5 h-3.5" /> Print
+              </button>
+              <button
+                onClick={() =>
+                  activeBank &&
+                  downloadCsv(`statement-${activeBank.code}.csv`, [
+                    ["Date", "Ref", "Narration", "Party / Source", "Cheque No", "Money In (Rs.)", "Money Out (Rs.)", "Balance (Rs.)"],
+                    ...bankStatement.map((r) => [
+                      r.je.date, r.je.entryNo, r.je.narration, r.je.partyName ?? r.je.sourceDoc, r.je.chequeNo ?? "",
+                      r.dr ? String(r.dr) : "", r.cr ? String(r.cr) : "", String(r.balance),
+                    ]),
+                  ])
+                }
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
+              >
+                <Download className="w-3.5 h-3.5" /> CSV
+              </button>
+            </div>
+          </div>
+
+          {activeBank && (
+            <div className="flex flex-wrap items-center gap-4 text-xs">
+              <span className="font-mono font-black px-2 py-0.5 rounded bg-orange-100 text-[#FF6600]">Account #{activeBank.code}</span>
+              <span className="font-bold text-gray-800">{activeBank.name}</span>
+              <span className="text-gray-500">{activeBank.description}</span>
+              <span className="ml-auto text-gray-500">
+                Current balance <strong className="text-gray-900 font-mono text-sm">{fmtRs(activeBank.balance)}</strong>
+              </span>
+            </div>
+          )}
+
+          {bankStatement.length === 0 ? (
+            <div className="p-8 text-center text-xs text-gray-500 border border-dashed rounded-xl">
+              No entries on this account yet. Vendor payments and client receipts made through this account will appear here.
+            </div>
+          ) : (
+            <div className="border border-gray-200 rounded-xl overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase">
+                  <tr>
+                    <th className="py-2.5 px-3">Date &amp; Ref</th>
+                    <th className="py-2.5 px-3">Narration</th>
+                    <th className="py-2.5 px-3">Party / Source</th>
+                    <th className="py-2.5 px-3">Cheque No</th>
+                    <th className="py-2.5 px-3 text-right">Money In</th>
+                    <th className="py-2.5 px-3 text-right">Money Out</th>
+                    <th className="py-2.5 px-3 text-right">Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  <tr className="bg-gray-50/70">
+                    <td className="py-2.5 px-3 font-bold text-gray-700" colSpan={6}>Opening Balance (brought forward)</td>
+                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-gray-900">{fmtRs(bankOpening)}</td>
+                  </tr>
+                  {bankStatement.map(({ je, dr, cr, balance }) => (
+                    <tr key={je.id} className="hover:bg-gray-50/80">
+                      <td className="py-2.5 px-3">
+                        <div className="font-bold text-gray-900">{je.date}</div>
+                        <div className="text-[10px] text-gray-400 font-mono">{je.entryNo}</div>
+                      </td>
+                      <td className="py-2.5 px-3 font-medium text-gray-700 max-w-xs">
+                        <div className="line-clamp-2">{je.narration}</div>
+                        <div className="text-[10px] text-gray-400 mt-0.5">{je.sourceType}</div>
+                      </td>
+                      <td className="py-2.5 px-3 font-semibold text-gray-800">{je.partyName ?? je.sourceDoc}</td>
+                      <td className="py-2.5 px-3 font-mono font-bold text-gray-800">{je.chequeNo ?? "—"}</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">{dr ? fmtRs(dr) : "—"}</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-700">{cr ? fmtRs(cr) : "—"}</td>
+                      <td className="py-2.5 px-3 text-right font-mono font-black text-gray-900">{fmtRs(balance)}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-gray-50/70">
+                    <td className="py-2.5 px-3 font-bold text-gray-700" colSpan={6}>Closing Balance (per Chart of Accounts)</td>
+                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-gray-900">{activeBank ? fmtRs(activeBank.balance) : "—"}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      <VendorPaymentModal supplier={payingSupplier} onClose={() => setPayingSupplier(null)} />
 
       {/* MODAL: POST NEW JOURNAL ENTRY */}
       {isNewJvOpen && (
