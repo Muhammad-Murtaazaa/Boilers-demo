@@ -27,6 +27,10 @@ export interface DemoExpense {
   loggedBy: string;
   date: string;
   timestamp: string;
+  // When set, this expense was paid out of a petty-cash float: its journal
+  // posting credits the float's own ledger account (102x) instead of the
+  // main operating account (1010), and the float's spent total moves.
+  floatId?: string;
 }
 
 export interface DemoBoiler {
@@ -115,6 +119,9 @@ export interface DemoSupplier {
   leadTimeDays: number;
   status: "Approved" | "Audited" | "Preferred" | "Inactive";
   paymentTerms: string;
+  // The rate this vendor usually charges per ton (from their delivery
+  // history) — pre-filled when the office verifies a field fuel entry.
+  defaultRatePerTon?: number;
 }
 
 export interface DemoPurchaseOrder {
@@ -150,6 +157,14 @@ export interface DemoSteamInvoice {
   status: "Paid" | "Pending" | "Overdue";
   dueDate: string;
   paidDate?: string;
+  // Per-client tax setup captured on the invoice (from client_settings at
+  // issue time). Absent on older records = 16% borne by the client.
+  taxPercent?: number;
+  taxBearer?: "client" | "company";
+  // How the payment was actually received (set by recordInvoicePayment).
+  paymentMethod?: "Cash" | "Bank";
+  paymentAccountCode?: string;
+  paymentChequeNo?: string;
 }
 
 export interface DemoWaterTest {
@@ -337,6 +352,15 @@ export interface DemoFuelDispatch {
   weighbridgeSlipPhotoUrl: string;
   moisturePct: number;
   gcvKcalPerKg: number;
+  // Office verification lifecycle (mirrors the client's Excel workflow):
+  // field entries start "pending" with no rate; the office sets the rate
+  // and approves before anything can be delivered, stocked or posted.
+  // Records created before this field existed count as "approved".
+  verificationStatus?: "pending" | "approved" | "rejected";
+  enteredBy?: string;
+  verifiedBy?: string;
+  verifiedAt?: string;
+  rejectionReason?: string;
 }
 
 export interface DemoLedgerAccount {
@@ -354,7 +378,7 @@ export interface DemoJournalEntry {
   entryNo: string;
   date: string;
   sourceDoc: string;
-  sourceType: "Fuel Delivery" | "Payroll Disbursement" | "Steam Invoice" | "Maintenance PO" | "Petty Cash Float" | "General Voucher" | "Running Expense" | "Invoice Payment";
+  sourceType: "Fuel Delivery" | "Payroll Disbursement" | "Steam Invoice" | "Maintenance PO" | "Petty Cash Float" | "General Voucher" | "Running Expense" | "Invoice Payment" | "Vendor Payment";
   narration: string;
   debitAccountCode: string;
   debitAccountName: string;
@@ -366,6 +390,10 @@ export interface DemoJournalEntry {
   approvedBy: string;
   status: "Posted & Balanced" | "Audited";
   timestamp: string;
+  // Set on bank payments/receipts so the Bank & Cash statement can show
+  // the cheque number and the party, like a real bank statement.
+  chequeNo?: string;
+  partyName?: string;
 }
 
 export interface DemoReportSnapshot {
@@ -399,6 +427,36 @@ export interface DemoOperationalSettings {
   autoApproveLimit: number;
 }
 
+// A payment the office made to a fuel vendor against their ledger
+// balance. Posting: Dr 2010 Accounts Payable / Cr 1010 (cash) or the
+// chosen bank account. Overpayment beyond the vendor's outstanding
+// balance (approved loads − payments) is refused by the store.
+export interface DemoVendorPayment {
+  id: string;
+  paymentNo: string;
+  supplierId: string;
+  supplierName: string;
+  date: string;
+  amount: number;
+  method: "cash" | "bank";
+  bankAccountCode?: string;
+  chequeNo?: string;
+  note?: string;
+  recordedBy: string;
+  timestamp: string;
+}
+
+// Per-client steam billing setup: the tariff and tax treatment agreed
+// with each client. Picking the client on the invoice form pre-fills
+// these; each invoice keeps its own copy so later edits here never
+// rewrite old bills.
+export interface DemoClientSetting {
+  clientName: string;
+  steamTariff: number; // Rs. per ton of steam
+  taxPercent: number;
+  taxBearer: "client" | "company"; // client = tax added on top; company = tariff already includes tax
+}
+
 export interface DemoUserAccount {
   id: string;
   name: string;
@@ -424,8 +482,8 @@ export interface DemoRolePermissions {
 
 // ===== INITIAL DATA (ALL IN PKR / RS.) =====
 
-import { INITIAL_BOILERS, INITIAL_STAFF, INITIAL_EXPENSES, INITIAL_WORK_ORDERS, INITIAL_PM_SCHEDULES, INITIAL_SUPPLIERS, INITIAL_PURCHASE_ORDERS, INITIAL_INVOICES, INITIAL_WATER_TESTS, INITIAL_INVENTORY, INITIAL_STOCK_CATEGORIES, INITIAL_STOCK_UNITS, INITIAL_STOCK_MOVEMENTS, INITIAL_STEAM_RECORDS, INITIAL_VOUCHERS, INITIAL_SALARIES, INITIAL_MONTH_END, INITIAL_USERS, INITIAL_ROLE_PERMISSIONS, INITIAL_FUEL_DISPATCHES, INITIAL_LEDGER_ACCOUNTS, INITIAL_JOURNAL_ENTRIES, INITIAL_REPORT_SNAPSHOTS, INITIAL_CASH_FLOATS, INITIAL_OPERATIONAL_SETTINGS } from "./demo-store-seed";
-export { INITIAL_BOILERS, INITIAL_STAFF, INITIAL_EXPENSES, INITIAL_WORK_ORDERS, INITIAL_PM_SCHEDULES, INITIAL_SUPPLIERS, INITIAL_PURCHASE_ORDERS, INITIAL_INVOICES, INITIAL_WATER_TESTS, INITIAL_INVENTORY, INITIAL_STOCK_CATEGORIES, INITIAL_STOCK_UNITS, INITIAL_STOCK_MOVEMENTS, INITIAL_STEAM_RECORDS, INITIAL_VOUCHERS, INITIAL_SALARIES, INITIAL_MONTH_END, INITIAL_USERS, INITIAL_ROLE_PERMISSIONS, INITIAL_FUEL_DISPATCHES, INITIAL_LEDGER_ACCOUNTS, INITIAL_JOURNAL_ENTRIES, INITIAL_REPORT_SNAPSHOTS, INITIAL_CASH_FLOATS, INITIAL_OPERATIONAL_SETTINGS } from "./demo-store-seed";
+import { INITIAL_BOILERS, INITIAL_STAFF, INITIAL_EXPENSES, INITIAL_WORK_ORDERS, INITIAL_PM_SCHEDULES, INITIAL_SUPPLIERS, INITIAL_PURCHASE_ORDERS, INITIAL_INVOICES, INITIAL_WATER_TESTS, INITIAL_INVENTORY, INITIAL_STOCK_CATEGORIES, INITIAL_STOCK_UNITS, INITIAL_STOCK_MOVEMENTS, INITIAL_STEAM_RECORDS, INITIAL_VOUCHERS, INITIAL_SALARIES, INITIAL_MONTH_END, INITIAL_USERS, INITIAL_ROLE_PERMISSIONS, INITIAL_FUEL_DISPATCHES, INITIAL_LEDGER_ACCOUNTS, INITIAL_JOURNAL_ENTRIES, INITIAL_REPORT_SNAPSHOTS, INITIAL_CASH_FLOATS, INITIAL_OPERATIONAL_SETTINGS, INITIAL_VENDOR_PAYMENTS, INITIAL_CLIENT_SETTINGS } from "./demo-store-seed";
+export { INITIAL_BOILERS, INITIAL_STAFF, INITIAL_EXPENSES, INITIAL_WORK_ORDERS, INITIAL_PM_SCHEDULES, INITIAL_SUPPLIERS, INITIAL_PURCHASE_ORDERS, INITIAL_INVOICES, INITIAL_WATER_TESTS, INITIAL_INVENTORY, INITIAL_STOCK_CATEGORIES, INITIAL_STOCK_UNITS, INITIAL_STOCK_MOVEMENTS, INITIAL_STEAM_RECORDS, INITIAL_VOUCHERS, INITIAL_SALARIES, INITIAL_MONTH_END, INITIAL_USERS, INITIAL_ROLE_PERMISSIONS, INITIAL_FUEL_DISPATCHES, INITIAL_LEDGER_ACCOUNTS, INITIAL_JOURNAL_ENTRIES, INITIAL_REPORT_SNAPSHOTS, INITIAL_CASH_FLOATS, INITIAL_OPERATIONAL_SETTINGS, INITIAL_VENDOR_PAYMENTS, INITIAL_CLIENT_SETTINGS } from "./demo-store-seed";
 
 export const STORAGE_KEYS = {
   BOILERS: "stoker_demo_boilers_pkr_v1",
@@ -454,6 +512,8 @@ export const STORAGE_KEYS = {
   REPORT_SNAPSHOTS: "stoker_demo_report_snapshots_pkr_v1",
   CASH_FLOATS: "stoker_demo_cash_floats_pkr_v1",
   OPERATIONAL_SETTINGS: "stoker_demo_operational_settings_pkr_v1",
+  VENDOR_PAYMENTS: "stoker_demo_vendor_payments_pkr_v1",
+  CLIENT_SETTINGS: "stoker_demo_client_settings_pkr_v1",
 };
 
 // Set by the shared-sync engine (./demo-store-sync.ts) so resetStore()
@@ -495,6 +555,43 @@ function effectiveJournalEntries(
   return entries.filter(
     (je) => pred(je) && !reversed.has(je.entryNo) && !je.sourceDoc.startsWith("Reversal of ")
   );
+}
+
+// Invoice money maths, shared by the store (create/edit recompute) and
+// the invoicing form's live summary so they can never disagree.
+// taxBearer "client": tax is added on top of the subtotal (the factory
+// default). taxBearer "company": the tariff already includes tax — the
+// client pays the subtotal, and taxAmount is the tax portion inside it.
+export function computeInvoiceTotals(
+  steamTonnage: number,
+  tariffPerTon: number,
+  fuelSurcharge: number,
+  taxPercent: number,
+  taxBearer: "client" | "company"
+): { subtotal: number; taxAmount: number; totalAmount: number } {
+  const subtotal = Number((steamTonnage * tariffPerTon + fuelSurcharge).toFixed(2));
+  const pct = Number.isFinite(taxPercent) && taxPercent >= 0 ? taxPercent : 16;
+  if (taxBearer === "company") {
+    const taxAmount = Number((subtotal - subtotal / (1 + pct / 100)).toFixed(2));
+    return { subtotal, taxAmount, totalAmount: subtotal };
+  }
+  const taxAmount = Number((subtotal * (pct / 100)).toFixed(2));
+  return { subtotal, taxAmount, totalAmount: Number((subtotal + taxAmount).toFixed(2)) };
+}
+
+// Steam records store the full shift label ("Morning (06:00 - 14:00)");
+// reports and filters use the short name.
+export function steamShiftShort(shift: string): "Morning" | "Evening" | "Night" {
+  if (shift.startsWith("Evening")) return "Evening";
+  if (shift.startsWith("Night")) return "Night";
+  return "Morning";
+}
+
+// A dispatch's verification state. Records created before the field
+// existed (all seed + older live data) count as approved — the office
+// workflow only gates NEW field entries.
+export function dispatchVerification(d: DemoFuelDispatch): "pending" | "approved" | "rejected" {
+  return d.verificationStatus ?? "approved";
 }
 
 export const DemoStore = {
@@ -799,8 +896,12 @@ export const DemoStore = {
       this.notify();
       // End-to-end: a running expense also posts to the general journal
       // (Dr category expense account / Cr operating bank), so Ledgers and
-      // the Trial Balance move with the Expenses page.
+      // the Trial Balance move with the Expenses page. An expense recorded
+      // against a petty-cash float credits the FLOAT's own ledger account
+      // instead of 1010, and the float's spent total rises with it.
       const debitCode = EXPENSE_ACCOUNT_BY_CATEGORY[expense.category] || "5040";
+      const float = expense.floatId ? this.getCashFloats().find((f) => f.id === expense.floatId) : undefined;
+      const creditCode = float?.accountCode || "1010";
       const accounts = this.getLedgerAccounts();
       const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
       this.addJournalEntry({
@@ -811,12 +912,19 @@ export const DemoStore = {
         debitAccountCode: debitCode,
         debitAccountName: accName(debitCode),
         debitAmount: expense.amount,
-        creditAccountCode: "1010",
-        creditAccountName: accName("1010"),
+        creditAccountCode: creditCode,
+        creditAccountName: accName(creditCode),
         creditAmount: expense.amount,
         postedBy: expense.loggedBy || "Operations Staff",
         approvedBy: "System (auto-posted)",
       });
+      if (float) {
+        const floats = this.getCashFloats().map((f) =>
+          f.id === float.id ? { ...f, spentAmount: Number(((f.spentAmount || 0) + expense.amount).toFixed(2)) } : f
+        );
+        localStorage.setItem(STORAGE_KEYS.CASH_FLOATS, JSON.stringify(floats));
+        this.notify();
+      }
     }
     return newExpense;
   },
@@ -834,6 +942,14 @@ export const DemoStore = {
           : b
       );
       localStorage.setItem(STORAGE_KEYS.BOILERS, JSON.stringify(boilers));
+      if (target.floatId) {
+        const floats = this.getCashFloats().map((f) =>
+          f.id === target.floatId
+            ? { ...f, spentAmount: Number(Math.max(0, (f.spentAmount || 0) - target.amount).toFixed(2)) }
+            : f
+        );
+        localStorage.setItem(STORAGE_KEYS.CASH_FLOATS, JSON.stringify(floats));
+      }
       // Reverse the auto-posted journal entry, if this expense created one
       // (seed expenses predate auto-posting and have none — leave them be).
       // Only the EFFECTIVE entry is reversed: after an edit there is also an
@@ -897,7 +1013,19 @@ export const DemoStore = {
     this.notify();
 
     const moneyChanged =
-      next.amount !== target.amount || next.category !== target.category || next.boilerId !== target.boilerId;
+      next.amount !== target.amount || next.category !== target.category || next.boilerId !== target.boilerId || next.floatId !== target.floatId;
+    // Float spent totals follow the expense when it moves floats or amounts.
+    if (next.floatId !== target.floatId || next.amount !== target.amount) {
+      const floats = this.getCashFloats().map((f) => {
+        let spent = f.spentAmount || 0;
+        if (f.id === target.floatId) spent -= target.amount;
+        if (f.id === next.floatId) spent += next.amount;
+        return spent !== (f.spentAmount || 0)
+          ? { ...f, spentAmount: Number(Math.max(0, spent).toFixed(2)) }
+          : f;
+      });
+      localStorage.setItem(STORAGE_KEYS.CASH_FLOATS, JSON.stringify(floats));
+    }
     if (moneyChanged) {
       const posted = effectiveJournalEntries(
         this.getJournalEntries(),
@@ -920,6 +1048,8 @@ export const DemoStore = {
           approvedBy: "System (auto-posted)",
         });
         const debitCode = EXPENSE_ACCOUNT_BY_CATEGORY[next.category] || "5040";
+        const nextFloat = next.floatId ? this.getCashFloats().find((f) => f.id === next.floatId) : undefined;
+        const nextCreditCode = nextFloat?.accountCode || "1010";
         const accounts = this.getLedgerAccounts();
         const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
         this.addJournalEntry({
@@ -930,8 +1060,8 @@ export const DemoStore = {
           debitAccountCode: debitCode,
           debitAccountName: accName(debitCode),
           debitAmount: next.amount,
-          creditAccountCode: "1010",
-          creditAccountName: accName("1010"),
+          creditAccountCode: nextCreditCode,
+          creditAccountName: accName(nextCreditCode),
           creditAmount: next.amount,
           postedBy: next.loggedBy || "Operations Staff",
           approvedBy: "System (auto-posted)",
@@ -1264,40 +1394,67 @@ export const DemoStore = {
     return newInv;
   },
 
-  markInvoicePaid(id: string): void {
-    if (typeof window === "undefined") return;
+  // Record a client's payment against an invoice. The office chooses
+  // Cash (posts to 1010) or a bank account (cheque number required), and
+  // the journal entry carries the cheque + party so the Bank & Cash
+  // statement reads like a real bank statement. Refuses double payment.
+  recordInvoicePayment(
+    id: string,
+    payment: { method: "Cash" | "Bank"; accountCode?: string; chequeNo?: string }
+  ): DemoSteamInvoice | null {
+    if (typeof window === "undefined") return null;
     const list = this.getInvoices();
     const target = list.find((item) => item.id === id);
+    if (!target || target.status === "Paid") return null;
+    const method: "Cash" | "Bank" = payment.method === "Bank" ? "Bank" : "Cash";
+    const chequeNo = (payment.chequeNo || "").trim();
+    if (method === "Bank" && !chequeNo) return null;
+    const accountCode = method === "Cash" ? "1010" : payment.accountCode || "1030";
+    const paidDate = new Date().toISOString().slice(0, 10);
     const updated = list.map((item) =>
       item.id === id
         ? {
             ...item,
             status: "Paid" as const,
-            paidDate: new Date().toISOString().slice(0, 10),
+            paidDate,
+            paymentMethod: method,
+            paymentAccountCode: accountCode,
+            paymentChequeNo: method === "Bank" ? chequeNo : undefined,
           }
         : item
     );
     localStorage.setItem(STORAGE_KEYS.INVOICES, JSON.stringify(updated));
     this.notify();
-    // End-to-end: collecting payment posts Dr Operating Bank / Cr Receivable.
-    if (target && target.status !== "Paid" && target.totalAmount > 0) {
+    // End-to-end: collecting payment posts Dr Cash/Bank / Cr Receivable.
+    if (target.totalAmount > 0) {
       const accounts = this.ensureReceivableAccount();
       const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
       this.addJournalEntry({
-        date: new Date().toISOString().slice(0, 10),
+        date: paidDate,
         sourceDoc: target.invoiceNumber,
         sourceType: "Invoice Payment",
-        narration: `Payment received for ${target.invoiceNumber} from ${target.clientName}`,
-        debitAccountCode: "1010",
-        debitAccountName: accName("1010"),
+        narration:
+          method === "Bank"
+            ? `Payment received for ${target.invoiceNumber} from ${target.clientName} by cheque ${chequeNo}`
+            : `Cash payment received for ${target.invoiceNumber} from ${target.clientName}`,
+        debitAccountCode: accountCode,
+        debitAccountName: accName(accountCode),
         debitAmount: target.totalAmount,
         creditAccountCode: "1040",
         creditAccountName: accName("1040"),
         creditAmount: target.totalAmount,
         postedBy: "System (auto-posted)",
         approvedBy: "System (auto-posted)",
+        chequeNo: method === "Bank" ? chequeNo : undefined,
+        partyName: target.clientName,
       });
     }
+    return updated.find((item) => item.id === id) ?? null;
+  },
+
+  // Kept for existing callers: a plain cash receipt.
+  markInvoicePaid(id: string): void {
+    this.recordInvoicePayment(id, { method: "Cash" });
   },
 
 
@@ -1320,11 +1477,20 @@ export const DemoStore = {
     if (
       updates.steamTonnage !== undefined ||
       updates.tariffPerTon !== undefined ||
-      updates.fuelSurcharge !== undefined
+      updates.fuelSurcharge !== undefined ||
+      updates.taxPercent !== undefined ||
+      updates.taxBearer !== undefined
     ) {
-      next.subtotal = Number((next.steamTonnage * next.tariffPerTon + next.fuelSurcharge).toFixed(2));
-      next.taxAmount = Number((next.subtotal * 0.16).toFixed(2));
-      next.totalAmount = Number((next.subtotal + next.taxAmount).toFixed(2));
+      const totals = computeInvoiceTotals(
+        next.steamTonnage,
+        next.tariffPerTon,
+        next.fuelSurcharge,
+        next.taxPercent ?? 16,
+        next.taxBearer ?? "client"
+      );
+      next.subtotal = totals.subtotal;
+      next.taxAmount = totals.taxAmount;
+      next.totalAmount = totals.totalAmount;
     }
     if (next.clientName !== undefined && !next.clientName.trim()) return null;
     if (!Number.isFinite(next.totalAmount) || next.totalAmount <= 0) return null;
@@ -2144,6 +2310,7 @@ export const DemoStore = {
     const nextNo = `DSP-2026-${(current.length + 89).toString().padStart(3, "0")}`;
     const newDisp: DemoFuelDispatch = {
       ...dispatch,
+      verificationStatus: dispatch.verificationStatus ?? "approved",
       id: `disp-${Date.now()}`,
       dispatchNo: nextNo,
     };
@@ -2174,11 +2341,79 @@ export const DemoStore = {
     const target = this.getFuelDispatches().find((d) => d.id === id);
     if (!target) return null;
     if (target.status === "Delivered & Verified" || target.status === "Shortfall Under Dispute") return null;
+    // A rejected entry is final: the office refused this load.
+    if (dispatchVerification(target) === "rejected") return null;
     const next: DemoFuelDispatch = { ...target, ...updates };
     if (!Number.isFinite(next.dispatchedTons) || next.dispatchedTons <= 0) return null;
-    if (!Number.isFinite(next.ratePerTon) || next.ratePerTon <= 0) return null;
+    // Pending field entries may still have no rate (the office sets it at
+    // approval); approved entries must always carry a real rate.
+    const isPending = dispatchVerification(next) === "pending";
+    if (!Number.isFinite(next.ratePerTon) || next.ratePerTon < 0) return null;
+    if (!isPending && next.ratePerTon <= 0) return null;
     if (!next.vehicleNo.trim() || !next.driverName.trim()) return null;
     next.totalCostPkr = Math.round(next.dispatchedTons * next.ratePerTon);
+    localStorage.setItem(
+      STORAGE_KEYS.FUEL_DISPATCHES,
+      JSON.stringify(this.getFuelDispatches().map((d) => (d.id === id ? next : d)))
+    );
+    this.notify();
+    return next;
+  },
+
+  // Field fuel entries waiting for the office to verify them. These count
+  // nowhere else: no stock, no journal, no KPI until approved.
+  getPendingFuelEntries(): DemoFuelDispatch[] {
+    return this.getFuelDispatches().filter((d) => dispatchVerification(d) === "pending");
+  },
+
+  // Office approval of a field entry: the office checks the parchi, sets
+  // the rate itself and fixes the load amount (tons × rate). Approval
+  // posts NOTHING — money only moves when the load is delivered
+  // (confirmFuelDelivery), exactly like the client's Excel workflow.
+  approveFuelDispatch(
+    id: string,
+    opts: { ratePerTon: number; verifiedBy: string }
+  ): DemoFuelDispatch | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getFuelDispatches().find((d) => d.id === id);
+    if (!target) return null;
+    if (dispatchVerification(target) !== "pending") return null;
+    if (!Number.isFinite(opts.ratePerTon) || opts.ratePerTon <= 0) return null;
+    const next: DemoFuelDispatch = {
+      ...target,
+      ratePerTon: opts.ratePerTon,
+      totalCostPkr: Math.round(target.dispatchedTons * opts.ratePerTon),
+      verificationStatus: "approved",
+      verifiedBy: opts.verifiedBy,
+      verifiedAt: new Date().toISOString().replace("T", " ").split(".")[0],
+    };
+    localStorage.setItem(
+      STORAGE_KEYS.FUEL_DISPATCHES,
+      JSON.stringify(this.getFuelDispatches().map((d) => (d.id === id ? next : d)))
+    );
+    this.notify();
+    return next;
+  },
+
+  // Office rejection of a field entry, with a reason the field team can
+  // see. Rejected entries are excluded from every total and cannot be
+  // delivered or edited further.
+  rejectFuelDispatch(
+    id: string,
+    opts: { reason: string; verifiedBy: string }
+  ): DemoFuelDispatch | null {
+    if (typeof window === "undefined") return null;
+    const target = this.getFuelDispatches().find((d) => d.id === id);
+    if (!target) return null;
+    if (dispatchVerification(target) !== "pending") return null;
+    if (!opts.reason.trim()) return null;
+    const next: DemoFuelDispatch = {
+      ...target,
+      verificationStatus: "rejected",
+      rejectionReason: opts.reason.trim(),
+      verifiedBy: opts.verifiedBy,
+      verifiedAt: new Date().toISOString().replace("T", " ").split(".")[0],
+    };
     localStorage.setItem(
       STORAGE_KEYS.FUEL_DISPATCHES,
       JSON.stringify(this.getFuelDispatches().map((d) => (d.id === id ? next : d)))
@@ -2227,6 +2462,9 @@ export const DemoStore = {
     const target = dispatches.find((d) => d.id === id);
     if (!target) return null;
     if (target.status === "Delivered & Verified") return null;
+    // Only office-approved entries may be delivered: a pending field entry
+    // has no agreed rate yet, and a rejected one was refused outright.
+    if (dispatchVerification(target) !== "approved") return null;
     if (!Number.isFinite(receivedTons) || receivedTons < 0) return null;
 
     const varianceTons = Number((receivedTons - target.dispatchedTons).toFixed(2));
@@ -2282,6 +2520,144 @@ export const DemoStore = {
       });
     }
     return updatedDispatch;
+  },
+
+  // ===== Vendor Payments & Vendor Ledger =====
+  getVendorPayments(): DemoVendorPayment[] {
+    if (typeof window === "undefined") return INITIAL_VENDOR_PAYMENTS;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.VENDOR_PAYMENTS);
+      if (!saved) {
+        localStorage.setItem(STORAGE_KEYS.VENDOR_PAYMENTS, JSON.stringify(INITIAL_VENDOR_PAYMENTS));
+        return INITIAL_VENDOR_PAYMENTS;
+      }
+      return JSON.parse(saved);
+    } catch {
+      return INITIAL_VENDOR_PAYMENTS;
+    }
+  },
+
+  // What we owe a vendor: every approved load's amount (pending and
+  // rejected field entries count for nothing) minus payments made.
+  getVendorOutstanding(supplierId: string): number {
+    const loads = this.getFuelDispatches()
+      .filter((d) => d.vendorId === supplierId && dispatchVerification(d) === "approved")
+      .reduce((s, d) => s + (d.totalCostPkr || 0), 0);
+    const paid = this.getVendorPayments()
+      .filter((p) => p.supplierId === supplierId)
+      .reduce((s, p) => s + p.amount, 0);
+    return Math.max(0, loads - paid);
+  },
+
+  // Record a payment to a vendor and post it: Dr 2010 Accounts Payable /
+  // Cr 1010 (cash) or the chosen bank account, carrying the cheque number
+  // and vendor name for the bank statement. Refuses (returns null) when
+  // the amount exceeds what the vendor is actually owed.
+  addVendorPayment(payment: {
+    supplierId: string;
+    supplierName: string;
+    amount: number;
+    method: "cash" | "bank";
+    bankAccountCode?: string;
+    chequeNo?: string;
+    note?: string;
+    recordedBy: string;
+  }): DemoVendorPayment | null {
+    if (typeof window === "undefined") return null;
+    if (!Number.isFinite(payment.amount) || payment.amount <= 0) return null;
+    if (payment.method === "bank" && !(payment.chequeNo || "").trim()) return null;
+    if (payment.amount > this.getVendorOutstanding(payment.supplierId)) return null;
+    const now = new Date();
+    const current = this.getVendorPayments();
+    const record: DemoVendorPayment = {
+      id: `vpay-${Date.now()}`,
+      paymentNo: `VPAY-${String(current.length + 1).padStart(3, "0")}`,
+      supplierId: payment.supplierId,
+      supplierName: payment.supplierName,
+      date: now.toISOString().slice(0, 10),
+      amount: payment.amount,
+      method: payment.method,
+      bankAccountCode: payment.method === "bank" ? payment.bankAccountCode || "1030" : undefined,
+      chequeNo: payment.method === "bank" ? (payment.chequeNo || "").trim() : undefined,
+      note: payment.note,
+      recordedBy: payment.recordedBy,
+      timestamp: now.toISOString().replace("T", " ").split(".")[0] ?? "",
+    };
+    const updated = [record, ...current];
+    localStorage.setItem(STORAGE_KEYS.VENDOR_PAYMENTS, JSON.stringify(updated));
+    this.notify();
+    const creditCode = payment.method === "bank" ? record.bankAccountCode || "1030" : "1010";
+    const accounts = this.getLedgerAccounts();
+    const accName = (code: string) => accounts.find((a) => a.code === code)?.name ?? code;
+    this.addJournalEntry({
+      date: record.date,
+      sourceDoc: `Vendor Payment ${record.paymentNo}`,
+      sourceType: "Vendor Payment",
+      narration:
+        payment.method === "bank"
+          ? `Payment to ${payment.supplierName} by cheque ${record.chequeNo}`
+          : `Cash payment to ${payment.supplierName}`,
+      debitAccountCode: "2010",
+      debitAccountName: accName("2010"),
+      debitAmount: payment.amount,
+      creditAccountCode: creditCode,
+      creditAccountName: accName(creditCode),
+      creditAmount: payment.amount,
+      postedBy: payment.recordedBy,
+      approvedBy: "System (auto-posted)",
+      chequeNo: record.chequeNo,
+      partyName: payment.supplierName,
+    });
+    return record;
+  },
+
+  // ===== Client Settings (per-client tariff & tax) =====
+  getClientSettings(): DemoClientSetting[] {
+    if (typeof window === "undefined") return INITIAL_CLIENT_SETTINGS;
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.CLIENT_SETTINGS);
+      if (!saved) {
+        localStorage.setItem(STORAGE_KEYS.CLIENT_SETTINGS, JSON.stringify(INITIAL_CLIENT_SETTINGS));
+        return INITIAL_CLIENT_SETTINGS;
+      }
+      return JSON.parse(saved);
+    } catch {
+      return INITIAL_CLIENT_SETTINGS;
+    }
+  },
+
+  getClientSetting(clientName: string): DemoClientSetting | undefined {
+    return this.getClientSettings().find((c) => c.clientName === clientName);
+  },
+
+  updateClientSetting(setting: DemoClientSetting): void {
+    if (typeof window === "undefined") return;
+    const list = this.getClientSettings();
+    const exists = list.some((c) => c.clientName === setting.clientName);
+    const updated = exists
+      ? list.map((c) => (c.clientName === setting.clientName ? setting : c))
+      : [...list, setting];
+    localStorage.setItem(STORAGE_KEYS.CLIENT_SETTINGS, JSON.stringify(updated));
+    this.notify();
+  },
+
+  // Cash & bank accounts for statements and payment pickers: the main
+  // operating account, real bank accounts (1030, or any account whose
+  // name says Bank) — petty-cash floats join via getCashAndBankAccounts.
+  getBankAccounts(): DemoLedgerAccount[] {
+    return this.getLedgerAccounts().filter(
+      (a) => a.code === "1030" || a.name.toLowerCase().includes("bank")
+    );
+  },
+
+  getCashAndBankAccounts(): DemoLedgerAccount[] {
+    return this.getLedgerAccounts().filter(
+      (a) =>
+        a.code === "1030" ||
+        a.name.toLowerCase().includes("bank") ||
+        a.name.toLowerCase().includes("petty cash") ||
+        a.name.toLowerCase().includes("float")
+    );
   },
 
   // ===== General Ledger & Journal Accounting =====
@@ -2555,6 +2931,8 @@ export const DemoStore = {
       [STORAGE_KEYS.REPORT_SNAPSHOTS, INITIAL_REPORT_SNAPSHOTS],
       [STORAGE_KEYS.CASH_FLOATS, INITIAL_CASH_FLOATS],
       [STORAGE_KEYS.OPERATIONAL_SETTINGS, INITIAL_OPERATIONAL_SETTINGS],
+      [STORAGE_KEYS.VENDOR_PAYMENTS, INITIAL_VENDOR_PAYMENTS],
+      [STORAGE_KEYS.CLIENT_SETTINGS, INITIAL_CLIENT_SETTINGS],
     ];
     for (const [key, initial] of RESET_MAP) {
       localStorage.setItem(key, JSON.stringify(initial));
