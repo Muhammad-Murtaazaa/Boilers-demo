@@ -109,6 +109,54 @@ export default function HelpModal({
           </div>
 
           <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">Verifying fuel entries</h3>
+            <ul className="space-y-2">
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>Field first, office second.</strong> When a fuel truck arrives, the field team records it from the parchi — vehicle number, item, vendor, weight, driver — with <strong>no rate</strong>. The entry waits as <strong>Pending Verification</strong>: it is not in stock, not in the ledgers, not in any total.</p>
+              </li>
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>The office approves.</strong> On <strong>Deliveries</strong>, the amber <strong>Pending Verification</strong> queue lists every waiting entry and how many days it has waited (the Dashboard and the menu badge show the same count). Check the parchi, <strong>set the rate</strong> — the vendor&apos;s usual rate is pre-filled — and approve, or reject with a reason the field team can see. Only after approval can the load be confirmed delivered, which stocks it in and posts it.</p>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">Vendor &amp; client ledgers</h3>
+            <ul className="space-y-2">
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>Vendor Ledgers</strong> (in <strong>Financial Ledgers</strong>): pick a fuel vendor and see every load we took from them — vehicle, item, weight, rate, amount — every payment we made, and the running balance we still owe. <strong>Record Payment</strong> pays by cash or by bank cheque; the system refuses to pay more than the vendor is owed. You can also pay from the vendor&apos;s card in <strong>Procurement → Vendors</strong>, and print or download the statement to share with the vendor.</p>
+              </li>
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>Client Ledgers</strong> (same place): pick a factory client and see every steam bill — tons, tariff, tax, total — every payment they made (with the cheque number), and what they still owe us. On <strong>Invoicing</strong>, <strong>Record Payment</strong> lets you choose cash or a bank account and enter the cheque number.</p>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">Bank statements</h3>
+            <ul className="space-y-2">
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>Bank &amp; Cash Statements</strong> (in <strong>Financial Ledgers</strong>) reads like a real bank statement: pick an account — the main cash account, the Meezan Bank current account, or a petty-cash float — and see money in, money out, the cheque number and the party on each line, with a running balance. Vendor payments and client receipts flow here automatically.</p>
+              </li>
+            </ul>
+          </div>
+
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">Client rates &amp; tax</h3>
+            <ul className="space-y-2">
+              <li className="flex gap-3 bg-gray-50 border border-gray-100 rounded-2xl px-4 py-3">
+                <MousePointerClick className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
+                <p className="text-sm text-gray-700"><strong>Settings → Client Rates &amp; Tax</strong> holds each client&apos;s agreed steam tariff (Rs. per ton) and tax setup. Picking a client on a new invoice fills these in; you can still adjust them for that one bill. <strong>Tax borne by the client</strong> adds the tax on top of the bill. <strong>Tax borne by the company</strong> means the tariff already includes the tax — the client pays the plain subtotal and the tax portion inside it is shown on the bill as ours.</p>
+              </li>
+            </ul>
+          </div>
+
+          <div>
             <h3 className="text-xs font-bold uppercase tracking-wider text-gray-400 mb-3">What should I use? (by job)</h3>
             <ul className="space-y-2">
               {ROLE_GUIDE.map((r) => (
