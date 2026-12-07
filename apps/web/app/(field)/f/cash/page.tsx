@@ -3,8 +3,17 @@
 import { useEffect, useState } from "react";
 import { Button, Input } from "@stoker/ui";
 import { enqueueFieldCommand, drainOutbox } from "@stoker/field-sync";
-import { ArrowRightLeft, CheckCircle2, History } from "lucide-react";
-import { DemoStore, DemoCashFloat } from "../../../demo-store";
+import { ArrowRightLeft, CheckCircle2, History, Receipt } from "lucide-react";
+import { DemoStore, DemoCashFloat, DemoBoiler } from "../../../demo-store";
+
+const EXPENSE_CATEGORIES = [
+  "Biomass Fuel",
+  "Crew Allowance",
+  "Water Treatment",
+  "Spare Parts",
+  "Lubricants & Oils",
+  "General Running",
+] as const;
 
 // Petty Cash (field) — reads the SAME shared cash floats as the console
 // Petty Cash page. Previously this page showed a hard-coded Rs. 127,500
@@ -19,8 +28,21 @@ export default function FieldCashPage() {
   const [submitted, setSubmitted] = useState(false);
   const [error, setError] = useState("");
 
+  // Log an expense against my float (posts Dr category / Cr my float's
+  // own ledger account — the float balance above drops by the amount).
+  const [boilers, setBoilers] = useState<DemoBoiler[]>([]);
+  const [expBoilerId, setExpBoilerId] = useState("");
+  const [expCategory, setExpCategory] = useState<string>("General Running");
+  const [expDesc, setExpDesc] = useState("");
+  const [expAmount, setExpAmount] = useState("");
+  const [expError, setExpError] = useState("");
+  const [expNote, setExpNote] = useState("");
+
   useEffect(() => {
-    const refresh = () => setFloats(DemoStore.getCashFloats());
+    const refresh = () => {
+      setFloats(DemoStore.getCashFloats());
+      setBoilers(DemoStore.getBoilers());
+    };
     refresh();
     const unsub = DemoStore.subscribe(refresh);
     return () => unsub();
@@ -33,6 +55,49 @@ export default function FieldCashPage() {
     floats[0];
   const recipients = floats.filter((f) => myFloat && f.id !== myFloat.id);
   const available = myFloat ? myFloat.issuedAmount - myFloat.spentAmount - myFloat.pendingAmount : 0;
+  const myBoilers = myFloat ? boilers.filter((b) => b.siteName === myFloat.siteName) : [];
+  const expBoilerOptions = myBoilers.length > 0 ? myBoilers : boilers;
+
+  const handleFloatExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!myFloat) {
+      setExpError("No cash float is assigned to you yet — ask Accounts to issue one.");
+      return;
+    }
+    const amount = parseFloat(expAmount);
+    if (!Number.isFinite(amount) || amount <= 0) {
+      setExpError("Enter the amount you spent, above Rs. 0.");
+      return;
+    }
+    if (amount > available) {
+      setExpError(`That is more than your float holds — Rs. ${available.toLocaleString("en-PK")} is available.`);
+      return;
+    }
+    if (!expDesc.trim()) {
+      setExpError("Say what the money was spent on.");
+      return;
+    }
+    const boiler = expBoilerOptions.find((b) => b.id === expBoilerId) || expBoilerOptions[0];
+    if (!boiler) {
+      setExpError("No boiler is set up at your site yet.");
+      return;
+    }
+    DemoStore.addExpense({
+      boilerId: boiler.id,
+      boilerModel: boiler.model,
+      siteName: boiler.siteName,
+      amount,
+      category: expCategory as (typeof EXPENSE_CATEGORIES)[number],
+      description: expDesc.trim(),
+      loggedBy: activeUser?.name || myFloat.custodianName,
+      floatId: myFloat.id,
+    });
+    setExpError("");
+    setExpNote(`Expense of Rs. ${amount.toLocaleString("en-PK")} logged against your float — the balance above has dropped by that amount.`);
+    setExpDesc("");
+    setExpAmount("");
+    setTimeout(() => setExpNote(""), 6000);
+  };
 
   // Recent activity: the journal postings that created these floats.
   const floatTxns = DemoStore.getJournalEntries().filter((je) => je.sourceType === "Petty Cash Float");
@@ -158,6 +223,55 @@ export default function FieldCashPage() {
           disabled={submitting}
         >
           {submitting ? "Processing..." : "Confirm Cash Handover"}
+        </Button>
+      </form>
+
+      {/* Log an expense from my float */}
+      <form onSubmit={handleFloatExpense} className="p-4 bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-card)] space-y-4">
+        <div className="flex items-center gap-2">
+          <Receipt className="w-4 h-4 text-[var(--primary)]" />
+          <h2 className="text-sm font-semibold text-[var(--ink)]">Log an Expense From My Float</h2>
+        </div>
+        <p className="text-[11px] text-[var(--ink-3)] -mt-2">
+          Money you spent from this float — diesel, food for the crew, small parts. It comes off your float
+          balance above and posts against the float account in the ledgers, not the main cash.
+        </p>
+        {expNote && (
+          <div className="p-3 bg-[var(--ok-sunk)] border border-[var(--ok-line)] text-[var(--ok)] rounded-[var(--radius-control)] flex items-center gap-2 text-xs font-medium">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{expNote}</span>
+          </div>
+        )}
+        <div>
+          <label className="block text-xs font-medium text-[var(--ink-2)] mb-1">Boiler</label>
+          <select
+            value={expBoilerId}
+            onChange={(e) => setExpBoilerId(e.target.value)}
+            className="w-full h-11 px-3 text-sm bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-control)] text-[var(--ink)] focus:outline-none focus:border-[var(--primary)]"
+          >
+            <option value="">Choose the boiler…</option>
+            {expBoilerOptions.map((b) => (
+              <option key={b.id} value={b.id}>{b.model} — {b.siteName}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-[var(--ink-2)] mb-1">Spent On (Category)</label>
+          <select
+            value={expCategory}
+            onChange={(e) => setExpCategory(e.target.value)}
+            className="w-full h-11 px-3 text-sm bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-control)] text-[var(--ink)] focus:outline-none focus:border-[var(--primary)]"
+          >
+            {EXPENSE_CATEGORIES.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </div>
+        <Input label="What was it for?" value={expDesc} onChange={(e) => setExpDesc(e.target.value)} placeholder="e.g. Diesel for the generator" required />
+        <Input label="Amount (Rs.)" type="number" step="1" min="1" value={expAmount} onChange={(e) => setExpAmount(e.target.value)} required />
+        {expError && <p className="text-xs font-semibold text-red-600">{expError}</p>}
+        <Button type="submit" variant="primary" className="w-full h-12">
+          Log Expense Against My Float
         </Button>
       </form>
 

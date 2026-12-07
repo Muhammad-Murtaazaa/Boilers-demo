@@ -19,7 +19,7 @@ import {
   ChevronRight,
   Filter,
 } from "lucide-react";
-import { DemoStore, DemoSteamRecord, DemoBoiler, DemoUserAccount } from "../../demo-store";
+import { DemoStore, steamShiftShort, DemoSteamRecord, DemoBoiler, DemoUserAccount } from "../../demo-store";
 import DeleteButton from "../_components/DeleteButton";
 
 const METER_IMAGE_PRESETS = [
@@ -60,6 +60,7 @@ export default function SteamProductionPage() {
   // Filters & Tabs
   const [viewPeriod, setViewPeriod] = useState<"ALL" | "DAILY" | "WEEKLY" | "MONTHLY">("ALL");
   const [boilerFilter, setBoilerFilter] = useState("All");
+  const [shiftFilter, setShiftFilter] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
 
   // Modal: Log Steam Shift Reading
@@ -191,6 +192,8 @@ export default function SteamProductionPage() {
   // Filter records
   const filteredRecords = steamRecords.filter((rec) => {
     const matchesBoiler = boilerFilter === "All" || rec.boilerId === boilerFilter;
+    const matchesShift = shiftFilter === "All" || steamShiftShort(rec.shift) === shiftFilter;
+    if (!matchesShift) return false;
     const matchesSearch =
       rec.recordNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
       rec.siteName.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -367,6 +370,18 @@ export default function SteamProductionPage() {
                 {b.code} - {b.model}
               </option>
             ))}
+          </select>
+
+          <select
+            value={shiftFilter}
+            onChange={(e) => setShiftFilter(e.target.value)}
+            className="px-3 py-2 text-xs font-medium border border-gray-200 rounded-xl bg-white text-gray-700 focus:outline-none focus:border-[#FF6600]"
+            aria-label="Filter by shift"
+          >
+            <option value="All">All Shifts</option>
+            <option value="Morning">Morning Shift</option>
+            <option value="Evening">Evening Shift</option>
+            <option value="Night">Night Shift</option>
           </select>
 
           <div className="relative flex-1 md:w-56">
@@ -610,7 +625,7 @@ export default function SteamProductionPage() {
                   <label className="block text-xs font-bold text-gray-700 mb-1">Shift Rotation</label>
                   <select
                     value={shiftName}
-                    onChange={(e) => setShiftName(e.target.value as any)}
+                    onChange={(e) => setShiftName(e.target.value as DemoSteamRecord["shift"])}
                     className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                   >
                     <option value="Morning (06:00 - 14:00)">Morning (06:00 - 14:00)</option>

@@ -14,7 +14,7 @@ import {
   Eye,
   Receipt,
 } from "lucide-react";
-import { DemoStore, DemoSteamInvoice, DemoBoiler } from "../../demo-store";
+import { DemoStore, computeInvoiceTotals, DemoSteamInvoice, DemoBoiler } from "../../demo-store";
 import DeleteButton from "../_components/DeleteButton";
 
 export default function InvoicingPage() {
@@ -31,6 +31,52 @@ export default function InvoicingPage() {
   const [invTariff, setInvTariff] = useState("");
   const [invSurcharge, setInvSurcharge] = useState("45000");
   const [invDueDate, setInvDueDate] = useState(new Date().toISOString().slice(0, 10));
+  const [invTaxPercent, setInvTaxPercent] = useState("16");
+  const [invTaxBearer, setInvTaxBearer] = useState<"client" | "company">("client");
+
+  // Record Payment Modal (cash or bank + cheque)
+  const [payingInvoice, setPayingInvoice] = useState<DemoSteamInvoice | null>(null);
+  const [payMethod, setPayMethod] = useState<"Cash" | "Bank">("Bank");
+  const [payAccount, setPayAccount] = useState("1030");
+  const [payCheque, setPayCheque] = useState("");
+  const [payError, setPayError] = useState("");
+  const [bankAccounts, setBankAccounts] = useState<Array<{ code: string; name: string }>>([]);
+
+  const applyClientDefaults = (clientName: string) => {
+    const cs = DemoStore.getClientSetting(clientName);
+    if (!cs) return;
+    setInvTariff(String(cs.steamTariff));
+    setInvTaxPercent(String(cs.taxPercent));
+    setInvTaxBearer(cs.taxBearer);
+  };
+
+  const openRecordPayment = (inv: DemoSteamInvoice) => {
+    setPayingInvoice(inv);
+    setPayMethod("Bank");
+    setPayAccount("1030");
+    setPayCheque("");
+    setPayError("");
+    setBankAccounts(DemoStore.getBankAccounts().map((a) => ({ code: a.code, name: a.name })));
+  };
+
+  const handleRecordPayment = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!payingInvoice) return;
+    if (payMethod === "Bank" && !payCheque.trim()) {
+      setPayError("Bank payments need the cheque number — it appears on the client's ledger and the bank statement.");
+      return;
+    }
+    const rec = DemoStore.recordInvoicePayment(payingInvoice.id, {
+      method: payMethod,
+      accountCode: payMethod === "Bank" ? payAccount : undefined,
+      chequeNo: payMethod === "Bank" ? payCheque.trim() : undefined,
+    });
+    if (!rec) {
+      setPayError("The payment could not be recorded — the invoice may already be paid.");
+      return;
+    }
+    setPayingInvoice(null);
+  };
 
   // Invoice Preview Modal
   const [previewInvoice, setPreviewInvoice] = useState<DemoSteamInvoice | null>(null);
@@ -45,6 +91,8 @@ export default function InvoicingPage() {
     setInvTariff(String(inv.tariffPerTon));
     setInvSurcharge(String(inv.fuelSurcharge));
     setInvDueDate(inv.dueDate);
+    setInvTaxPercent(String(inv.taxPercent ?? 16));
+    setInvTaxBearer(inv.taxBearer ?? "client");
     setInvError("");
     setIsModalOpen(true);
   };
@@ -71,9 +119,13 @@ export default function InvoicingPage() {
     const tons = parseFloat(invTonnage) || 0;
     const tariff = parseFloat(invTariff) || 0;
     const surcharge = parseFloat(invSurcharge) || 0;
-    const subtotal = Number((tons * tariff + surcharge).toFixed(2));
-    const tax = Number((subtotal * 0.16).toFixed(2));
-    const total = Number((subtotal + tax).toFixed(2));
+    const taxPct = parseFloat(invTaxPercent);
+    // One shared maths helper (store + form) so the bill on screen is
+    // always the bill that posts: tax on top when the client bears it,
+    // tax included in the tariff when the company bears it.
+    const { subtotal, taxAmount: tax, totalAmount: total } = computeInvoiceTotals(
+      tons, tariff, surcharge, Number.isFinite(taxPct) ? taxPct : 16, invTaxBearer
+    );
 
     if (editingInvoice) {
       const updated = DemoStore.updateInvoice(editingInvoice.id, {
@@ -85,6 +137,8 @@ export default function InvoicingPage() {
         steamTonnage: tons,
         tariffPerTon: tariff,
         fuelSurcharge: surcharge,
+        taxPercent: Number.isFinite(taxPct) ? taxPct : 16,
+        taxBearer: invTaxBearer,
         dueDate: invDueDate,
       });
       if (!updated) {
@@ -112,6 +166,8 @@ export default function InvoicingPage() {
       subtotal,
       taxAmount: tax,
       totalAmount: total,
+      taxPercent: Number.isFinite(taxPct) ? taxPct : 16,
+      taxBearer: invTaxBearer,
       status: "Pending",
       dueDate: invDueDate,
     });
@@ -160,7 +216,16 @@ export default function InvoicingPage() {
         </div>
 
         <button
-          onClick={() => { setEditingInvoice(null); setInvError(""); setIsModalOpen(true); }}
+          onClick={() => {
+            setEditingInvoice(null);
+            setInvError("");
+            const first = DemoStore.getBoilers()[0];
+            if (first) {
+              setInvBoilerId(first.id);
+              applyClientDefaults(first.clientName);
+            }
+            setIsModalOpen(true);
+          }}
           className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm hover:shadow transition-all"
         >
           <Plus className="w-4 h-4" />
@@ -328,11 +393,11 @@ export default function InvoicingPage() {
 
                         {inv.status !== "Paid" && (
                           <button
-                            onClick={() => DemoStore.markInvoicePaid(inv.id)}
+                            onClick={() => openRecordPayment(inv)}
                             className="flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
                           >
                             <Check className="w-3 h-3" />
-                            <span>Mark Paid</span>
+                            <span>Record Payment</span>
                           </button>
                         )}
 
@@ -374,7 +439,11 @@ export default function InvoicingPage() {
                 <label className="block font-semibold text-gray-700 mb-1">Target Client Boiler Unit</label>
                 <select
                   value={invBoilerId}
-                  onChange={(e) => setInvBoilerId(e.target.value)}
+                  onChange={(e) => {
+                    setInvBoilerId(e.target.value);
+                    const b = boilers.find((x) => x.id === e.target.value);
+                    if (b && !editingInvoice) applyClientDefaults(b.clientName);
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
                 >
                   {boilers.map((b) => (
@@ -443,27 +512,59 @@ export default function InvoicingPage() {
                 </div>
               </div>
 
-              {/* Calculated Summary */}
-              <div className="p-3 bg-gray-50 rounded-xl space-y-1.5 border border-gray-200">
-                <div className="flex justify-between text-gray-600">
-                  <span>Steam Energy Subtotal:</span>
-                  <span className="font-semibold text-gray-900">
-                    Rs. {Math.round((parseFloat(invTonnage) || 0) * (parseFloat(invTariff) || 0) + (parseFloat(invSurcharge) || 0)).toLocaleString("en-PK")}
-                  </span>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Sales Tax % (from client setup)</label>
+                  <input
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    value={invTaxPercent}
+                    onChange={(e) => setInvTaxPercent(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                  />
                 </div>
-                <div className="flex justify-between text-gray-600">
-                  <span>Sales Tax (16% Provincial):</span>
-                  <span className="font-semibold text-gray-900">
-                    Rs. {Math.round(((parseFloat(invTonnage) || 0) * (parseFloat(invTariff) || 0) + (parseFloat(invSurcharge) || 0)) * 0.16).toLocaleString("en-PK")}
-                  </span>
-                </div>
-                <div className="flex justify-between text-base font-extrabold text-gray-900 pt-1 border-t border-gray-200">
-                  <span>Total Amount Due:</span>
-                  <span className="text-[#FF6600]">
-                    Rs. {Math.round(((parseFloat(invTonnage) || 0) * (parseFloat(invTariff) || 0) + (parseFloat(invSurcharge) || 0)) * 1.16).toLocaleString("en-PK")}
-                  </span>
+                <div>
+                  <label className="block font-semibold text-gray-700 mb-1">Who bears the tax?</label>
+                  <select
+                    value={invTaxBearer}
+                    onChange={(e) => setInvTaxBearer(e.target.value as "client" | "company")}
+                    className="w-full px-3 py-2 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                  >
+                    <option value="client">Client — tax added on top of the bill</option>
+                    <option value="company">Company — tariff already includes tax</option>
+                  </select>
                 </div>
               </div>
+
+              {/* Calculated Summary — same helper the store posts with */}
+              {(() => {
+                const t = computeInvoiceTotals(
+                  parseFloat(invTonnage) || 0,
+                  parseFloat(invTariff) || 0,
+                  parseFloat(invSurcharge) || 0,
+                  parseFloat(invTaxPercent) || 0,
+                  invTaxBearer
+                );
+                return (
+                  <div className="p-3 bg-gray-50 rounded-xl space-y-1.5 border border-gray-200">
+                    <div className="flex justify-between text-gray-600">
+                      <span>Steam Energy Subtotal:</span>
+                      <span className="font-semibold text-gray-900">Rs. {Math.round(t.subtotal).toLocaleString("en-PK")}</span>
+                    </div>
+                    <div className="flex justify-between text-gray-600">
+                      <span>
+                        Sales Tax ({invTaxPercent || "0"}%){invTaxBearer === "company" ? " — included in the tariff, we bear it" : ""}:
+                      </span>
+                      <span className="font-semibold text-gray-900">Rs. {Math.round(t.taxAmount).toLocaleString("en-PK")}</span>
+                    </div>
+                    <div className="flex justify-between text-base font-extrabold text-gray-900 pt-1 border-t border-gray-200">
+                      <span>Total Amount Due:</span>
+                      <span className="text-[#FF6600]">Rs. {Math.round(t.totalAmount).toLocaleString("en-PK")}</span>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {invError && <p className="text-xs font-semibold text-red-600">{invError}</p>}
               {editingInvoice?.status === "Paid" && (
@@ -484,6 +585,87 @@ export default function InvoicingPage() {
                   className="px-5 py-2 font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm"
                 >
                   {editingInvoice ? "Save Changes" : "Issue Commercial Invoice"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Record Payment (cash or bank + cheque) */}
+      {payingInvoice && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm">
+          <div className="bg-white w-full max-w-lg rounded-3xl shadow-2xl border border-gray-100 p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
+              <h2 className="text-lg font-bold text-gray-900">Record Payment — {payingInvoice.invoiceNumber}</h2>
+              <button
+                onClick={() => setPayingInvoice(null)}
+                className="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-500"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <p className="text-xs text-gray-500">
+              {payingInvoice.clientName} is paying{" "}
+              <strong className="text-gray-900">Rs. {payingInvoice.totalAmount.toLocaleString("en-PK")}</strong>.
+              The receipt posts Dr {payMethod === "Bank" ? "Bank" : "Cash"} / Cr Accounts Receivable and shows on the client ledger and the bank statement.
+            </p>
+            <form onSubmit={handleRecordPayment} className="space-y-3.5 text-xs">
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setPayMethod("Cash")}
+                  className={`rounded-xl border px-3 py-2.5 text-left ${payMethod === "Cash" ? "border-[#FF6600] bg-orange-50" : "border-gray-200"}`}
+                >
+                  <span className="block font-bold text-gray-900">Cash</span>
+                  <span className="block text-[11px] text-gray-500 mt-0.5">Received into the main cash account (1010)</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPayMethod("Bank")}
+                  className={`rounded-xl border px-3 py-2.5 text-left ${payMethod === "Bank" ? "border-[#FF6600] bg-orange-50" : "border-gray-200"}`}
+                >
+                  <span className="block font-bold text-gray-900">Bank / Cheque</span>
+                  <span className="block text-[11px] text-gray-500 mt-0.5">Cheque number goes on the statement</span>
+                </button>
+              </div>
+              {payMethod === "Bank" && (
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold text-gray-700 mb-1">Received Into Account</label>
+                    <select
+                      value={payAccount}
+                      onChange={(e) => setPayAccount(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    >
+                      {bankAccounts.map((a) => (
+                        <option key={a.code} value={a.code}>{a.code} — {a.name}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block font-semibold text-gray-700 mb-1">Cheque Number</label>
+                    <input
+                      type="text"
+                      value={payCheque}
+                      onChange={(e) => setPayCheque(e.target.value)}
+                      placeholder="e.g. MBL-112233"
+                      className="w-full px-3 py-2 rounded-xl border border-gray-300 focus:outline-none focus:ring-2 focus:ring-orange-500"
+                    />
+                  </div>
+                </div>
+              )}
+              {payError && <p className="font-semibold text-red-600">{payError}</p>}
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+                <button
+                  type="button"
+                  onClick={() => setPayingInvoice(null)}
+                  className="px-4 py-2 font-semibold text-gray-600 hover:bg-gray-100 rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="px-5 py-2 font-bold text-white bg-emerald-600 hover:bg-emerald-700 rounded-xl shadow-sm">
+                  Record Payment &amp; Post
                 </button>
               </div>
             </form>
@@ -573,9 +755,21 @@ export default function InvoicingPage() {
                 <span className="font-semibold text-gray-900">Rs. {previewInvoice.subtotal.toLocaleString("en-PK")}</span>
               </div>
               <div className="flex justify-between w-64 text-gray-600">
-                <span>Sales Tax (16%):</span>
+                <span>
+                  Sales Tax ({previewInvoice.taxPercent ?? 16}%){previewInvoice.taxBearer === "company" ? " (incl. in tariff)" : ""}:
+                </span>
                 <span className="font-semibold text-gray-900">Rs. {previewInvoice.taxAmount.toLocaleString("en-PK")}</span>
               </div>
+              {previewInvoice.status === "Paid" && previewInvoice.paymentMethod && (
+                <div className="flex justify-between w-64 text-gray-600">
+                  <span>Paid {previewInvoice.paidDate ?? ""}:</span>
+                  <span className="font-semibold text-gray-900">
+                    {previewInvoice.paymentMethod === "Bank"
+                      ? `Cheque ${previewInvoice.paymentChequeNo ?? ""} → A/C ${previewInvoice.paymentAccountCode ?? ""}`
+                      : "Cash"}
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between w-64 text-base font-extrabold text-gray-900 pt-2 border-t border-gray-200">
                 <span>Total Amount:</span>
                 <span className="text-[#FF6600]">Rs. {previewInvoice.totalAmount.toLocaleString("en-PK")}</span>

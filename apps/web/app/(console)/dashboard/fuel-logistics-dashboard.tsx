@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 import {
   DemoStore,
+  dispatchVerification,
   DemoSupplier,
   DemoFuelDispatch,
   DemoBoiler,
@@ -43,7 +44,10 @@ export function FuelLogisticsDashboard() {
 
   const refreshData = () => {
     setSuppliers(DemoStore.getSuppliers());
-    setDispatches(DemoStore.getFuelDispatches());
+    // Only office-approved loads feed these KPIs, vendor shares and lists:
+    // pending field entries (and rejected ones) count for nothing until
+    // the office verifies them on the Deliveries page.
+    setDispatches(DemoStore.getFuelDispatches().filter((d) => dispatchVerification(d) === "approved"));
     setBoilers(DemoStore.getBoilers());
     setMonthEndList(DemoStore.getMonthEndReconciliations());
     const steam = DemoStore.getSteamRecords();

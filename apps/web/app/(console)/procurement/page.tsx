@@ -33,6 +33,7 @@ import {
   DemoStockCategory,
 } from "../../demo-store";
 import DeleteButton from "../_components/DeleteButton";
+import VendorPaymentModal from "../_components/VendorPaymentModal";
 
 export default function ProcurementPage() {
   const [activeTab, setActiveTab] = useState<"ORDERS" | "VENDORS" | "WEIGHBRIDGE">("ORDERS");
@@ -104,10 +105,12 @@ export default function ProcurementPage() {
   const [vCategory, setVCategory] = useState("Biofuel Bulk");
   const [vTerms, setVTerms] = useState("Net 30 Days");
   const [vLeadDays, setVLeadDays] = useState("3");
+  const [vRate, setVRate] = useState("");
   const [vStatus, setVStatus] = useState<DemoSupplier["status"]>("Approved");
 
   // Vendor Detail Drawer
   const [inspectedVendor, setInspectedVendor] = useState<DemoSupplier | null>(null);
+  const [payingVendor, setPayingVendor] = useState<DemoSupplier | null>(null);
 
   const refreshData = () => {
     setPurchaseOrders(DemoStore.getPurchaseOrders());
@@ -274,6 +277,7 @@ export default function ProcurementPage() {
         category: vCategory,
         paymentTerms: vTerms,
         leadTimeDays: parseInt(vLeadDays) || 3,
+        defaultRatePerTon: parseFloat(vRate) || undefined,
         status: vStatus,
       });
       setEditingVendorId(null);
@@ -290,6 +294,7 @@ export default function ProcurementPage() {
         paymentTerms: vTerms,
         rating: 0,
         leadTimeDays: parseInt(vLeadDays) || 3,
+        defaultRatePerTon: parseFloat(vRate) || undefined,
         status: vStatus,
       });
     }
@@ -656,6 +661,22 @@ export default function ProcurementPage() {
                       <span>Terms: <strong className="text-gray-800">{vendor.paymentTerms}</strong></span>
                       <span>Lead: <strong className="text-gray-800">{vendor.leadTimeDays} Days</strong></span>
                     </div>
+
+                    {/* 6. Usual rate & what we owe (vendor ledger balance) */}
+                    <div className="flex items-center justify-between pt-1 text-[11px] font-medium text-gray-500">
+                      <span>
+                        Usual rate:{" "}
+                        <strong className="text-gray-800">
+                          {vendor.defaultRatePerTon ? `Rs. ${vendor.defaultRatePerTon.toLocaleString("en-PK")} / t` : "—"}
+                        </strong>
+                      </span>
+                      <span>
+                        We owe:{" "}
+                        <strong className="text-amber-700">
+                          Rs. {DemoStore.getVendorOutstanding(vendor.id).toLocaleString("en-PK")}
+                        </strong>
+                      </span>
+                    </div>
                   </div>
                 </div>
 
@@ -667,6 +688,13 @@ export default function ProcurementPage() {
                   </div>
 
                   <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => setPayingVendor(vendor)}
+                      className="px-2.5 py-1 text-[11px] font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-lg transition-colors"
+                    >
+                      Pay Vendor
+                    </button>
+
                     <DeleteButton
                       recordName={`supplier — "${vendor.name}"`}
                       onDelete={() => DemoStore.deleteSupplier(vendor.id)}
@@ -686,6 +714,8 @@ export default function ProcurementPage() {
           </div>
         </div>
       )}
+
+      <VendorPaymentModal supplier={payingVendor} onClose={() => setPayingVendor(null)} />
 
       {/* MODAL: CREATE PURCHASE ORDER (WITH AUTOMATIC STOCK POPULATION) */}
       {isPoModalOpen && (
@@ -1051,10 +1081,21 @@ export default function ProcurementPage() {
                 </div>
 
                 <div>
+                  <label className="block text-[11px] font-bold text-gray-700 mb-1">Usual Rate (Rs. / ton)</label>
+                  <input
+                    type="number"
+                    value={vRate}
+                    onChange={(e) => setVRate(e.target.value)}
+                    placeholder="e.g. 24500"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono border border-gray-200 rounded-lg"
+                  />
+                </div>
+
+                <div>
                   <label className="block text-[11px] font-bold text-gray-700 mb-1">Status</label>
                   <select
                     value={vStatus}
-                    onChange={(e) => setVStatus(e.target.value as any)}
+                    onChange={(e) => setVStatus(e.target.value as DemoSupplier["status"])}
                     className="w-full px-2.5 py-1.5 text-xs border border-gray-200 rounded-lg"
                   >
                     <option value="Approved">Approved</option>
@@ -1165,6 +1206,7 @@ export default function ProcurementPage() {
                   setVCategory(v.category);
                   setVTerms(v.paymentTerms);
                   setVLeadDays(String(v.leadTimeDays));
+                  setVRate(v.defaultRatePerTon ? String(v.defaultRatePerTon) : "");
                   setVStatus(v.status);
                   setEditingVendorId(v.id);
                   setIsVendorModalOpen(true);

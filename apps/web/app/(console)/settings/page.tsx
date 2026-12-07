@@ -25,11 +25,13 @@ import {
   DemoUserAccount,
   DemoRolePermissions,
   DemoBoiler,
+  DemoClientSetting,
 } from "../../demo-store";
 import DeleteButton from "../_components/DeleteButton";
 
 export default function SettingsConsolePage() {
-  const [activeTab, setActiveTab] = useState<"CATEGORIES_UNITS" | "USERS" | "PERMISSIONS" | "GENERAL">("CATEGORIES_UNITS");
+  const [activeTab, setActiveTab] = useState<"CATEGORIES_UNITS" | "USERS" | "PERMISSIONS" | "GENERAL" | "CLIENT_RATES">("CATEGORIES_UNITS");
+  const [clientSettings, setClientSettings] = useState<DemoClientSetting[]>([]);
   
   // Data State
   const [categories, setCategories] = useState<DemoStockCategory[]>([]);
@@ -76,6 +78,7 @@ export default function SettingsConsolePage() {
       setAutoApproveLimit(String(ops.autoApproveLimit));
     }
     setCategories(DemoStore.getStockCategories());
+    setClientSettings(DemoStore.getClientSettings());
     setUnits(DemoStore.getStockUnits());
     setUsers(DemoStore.getUserAccounts());
     setPermissions(DemoStore.getRolePermissions());
@@ -296,6 +299,21 @@ export default function SettingsConsolePage() {
         >
           <Sliders className="w-4 h-4" />
           <span>Operations & Currency</span>
+        </button>
+
+        <button
+          onClick={() => setActiveTab("CLIENT_RATES")}
+          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
+            activeTab === "CLIENT_RATES"
+              ? "border-[#FF6600] text-[#FF6600]"
+              : "border-transparent text-gray-500 hover:text-gray-900"
+          }`}
+        >
+          <Building2 className="w-4 h-4" />
+          <span>Client Rates &amp; Tax</span>
+          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-gray-100 text-gray-600 font-semibold">
+            {clientSettings.length}
+          </span>
         </button>
       </div>
 
@@ -810,6 +828,100 @@ export default function SettingsConsolePage() {
         </div>
       )}
 
+      {/* TAB: CLIENT RATES & TAX */}
+      {activeTab === "CLIENT_RATES" && (
+        <div className="space-y-4">
+          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-3">
+            <h2 className="text-base sm:text-lg font-extrabold text-gray-900">Client Rates &amp; Tax</h2>
+            <p className="text-xs text-gray-500 max-w-3xl">
+              The steam tariff and tax agreed with each client. When you create an invoice, picking the client fills
+              these in automatically (you can still adjust them on that one bill).{" "}
+              <strong className="text-gray-700">Tax borne by client</strong> = the tax is added on top of the bill.{" "}
+              <strong className="text-gray-700">Tax borne by company</strong> = the tariff already includes the tax —
+              the client pays the plain subtotal and the tax portion is ours. Changes here never rewrite bills already issued.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead>
+                  <tr className="border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[10px]">
+                    <th className="py-2.5 pr-3">Client</th>
+                    <th className="py-2.5 px-3">Steam tariff (Rs. / ton)</th>
+                    <th className="py-2.5 px-3">Tax %</th>
+                    <th className="py-2.5 px-3">Tax borne by</th>
+                    <th className="py-2.5 pl-3 text-right">Save</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {clientSettings.map((cs) => (
+                    <tr key={cs.clientName}>
+                      <td className="py-2.5 pr-3 font-bold text-gray-900">{cs.clientName}</td>
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="number"
+                          step="50"
+                          min="0"
+                          value={cs.steamTariff}
+                          onChange={(e) =>
+                            setClientSettings((prev) =>
+                              prev.map((x) => (x.clientName === cs.clientName ? { ...x, steamTariff: parseFloat(e.target.value) || 0 } : x))
+                            )
+                          }
+                          className="w-32 px-2.5 py-1.5 border border-gray-200 rounded-lg focus:outline-none focus:border-[#FF6600]"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <input
+                          type="number"
+                          step="0.5"
+                          min="0"
+                          value={cs.taxPercent}
+                          onChange={(e) =>
+                            setClientSettings((prev) =>
+                              prev.map((x) => (x.clientName === cs.clientName ? { ...x, taxPercent: parseFloat(e.target.value) || 0 } : x))
+                            )
+                          }
+                          className="w-20 px-2.5 py-1.5 border border-gray-200 rounded-lg focus:outline-none focus:border-[#FF6600]"
+                        />
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <select
+                          value={cs.taxBearer}
+                          onChange={(e) =>
+                            setClientSettings((prev) =>
+                              prev.map((x) =>
+                                x.clientName === cs.clientName ? { ...x, taxBearer: e.target.value as "client" | "company" } : x
+                              )
+                            )
+                          }
+                          className="px-2.5 py-1.5 border border-gray-200 rounded-lg bg-white focus:outline-none focus:border-[#FF6600]"
+                        >
+                          <option value="client">Client (added on top)</option>
+                          <option value="company">Company (included)</option>
+                        </select>
+                      </td>
+                      <td className="py-2.5 pl-3 text-right">
+                        <button
+                          onClick={() => {
+                            DemoStore.updateClientSetting(cs);
+                            showSavedBadge(`Rates saved for ${cs.clientName}`);
+                          }}
+                          className="px-3.5 py-1.5 text-[11px] font-bold text-white bg-[#FF6600] hover:bg-[#e05a00] rounded-lg"
+                        >
+                          Save
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {clientSettings.length === 0 && (
+              <p className="text-xs text-gray-500">No client rate rows yet — they appear here for every client on the fleet.</p>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* TAB 4: GENERAL & OPERATIONAL SETTINGS */}
       {activeTab === "GENERAL" && (
         <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-6 max-w-3xl">
@@ -1019,7 +1131,7 @@ export default function SettingsConsolePage() {
                 <label className="block text-xs font-bold text-gray-700 mb-1">Measurement Type</label>
                 <select
                   value={unitType}
-                  onChange={(e) => setUnitType(e.target.value as any)}
+                  onChange={(e) => setUnitType(e.target.value as DemoStockUnit["type"])}
                   className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                 >
                   <option value="Weight">Weight (Mass)</option>
@@ -1093,7 +1205,7 @@ export default function SettingsConsolePage() {
                   <label className="block text-xs font-bold text-gray-700 mb-1">User Role</label>
                   <select
                     value={userRole}
-                    onChange={(e) => setUserRole(e.target.value as any)}
+                    onChange={(e) => setUserRole(e.target.value as DemoUserAccount["role"])}
                     className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                   >
                     <option value="Super Admin">Super Admin</option>

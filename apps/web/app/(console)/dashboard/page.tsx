@@ -124,8 +124,11 @@ export default function DashboardPage() {
   const [assignWorkerModalOpen, setAssignWorkerModalOpen] = useState(false);
   const [selectedWorkerToAssign, setSelectedWorkerToAssign] = useState("");
 
+  const [pendingFuel, setPendingFuel] = useState<Array<{ dispatchDate: string }>>([]);
+
   const refreshData = () => {
     setBoilers(DemoStore.getBoilers());
+    setPendingFuel(DemoStore.getPendingFuelEntries());
   };
 
   useEffect(() => {
@@ -274,6 +277,37 @@ export default function DashboardPage() {
           })}
         </div>
       </section>
+
+      {/* Pending verification alert — field fuel entries must never sit
+          unnoticed: the client's real pain was entries waiting a month. */}
+      {pendingFuel.length > 0 && (
+        <Link
+          href="/deliveries"
+          className="flex flex-wrap items-center gap-3 rounded-2xl border-2 border-amber-300 bg-amber-50 px-4 py-3.5 hover:bg-amber-100/70 transition-colors"
+        >
+          <span className="w-10 h-10 rounded-xl bg-amber-400 text-amber-950 flex items-center justify-center shrink-0">
+            <Truck className="w-5 h-5" />
+          </span>
+          <span className="min-w-0">
+            <span className="block text-sm font-extrabold text-amber-900">
+              {pendingFuel.length} fuel {pendingFuel.length === 1 ? "entry" : "entries"} waiting for office verification
+            </span>
+            <span className="block text-xs text-amber-700 mt-0.5">
+              Oldest has waited{" "}
+              {Math.max(
+                0,
+                ...pendingFuel.map((d) =>
+                  Math.floor((Date.now() - new Date(`${d.dispatchDate}T00:00:00`).getTime()) / 86400000)
+                )
+              )}{" "}
+              days. They count for nothing — no stock, no ledger — until the office checks the parchi, sets the rate and approves.
+            </span>
+          </span>
+          <span className="ml-auto flex items-center gap-1 text-xs font-bold text-amber-800 shrink-0">
+            Open the queue <ArrowRight className="w-4 h-4" />
+          </span>
+        </Link>
+      )}
 
       {/* Top View Selector: Boilers Fleet vs Fuel Sourcing & Logistics Dashboard */}
       <div className="flex items-center gap-2 p-1.5 bg-gray-100 rounded-2xl w-fit border border-gray-200/80">

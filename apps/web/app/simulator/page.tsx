@@ -153,19 +153,23 @@ export default function SimulatorPage() {
     setSubmitting(true);
 
     const dispT = parseFloat(fuelDispatchedTons) || 0;
-    const recvT = parseFloat(fuelReceivedTons) || 0;
     const rate = parseFloat(fuelRatePerTon) || 0;
     const selectedVendor = suppliers.find((s) => s.id === fuelVendorId);
-    if (dispT <= 0 || recvT < 0 || rate <= 0) {
+    if (dispT <= 0) {
       setSubmitting(false);
-      triggerNotification("Fuel arrival not logged — enter dispatched tons, received tons and the rate per ton from the weighbridge slip.");
+      triggerNotification("Fuel entry not logged — enter the dispatched tons from the weighbridge slip.");
       return;
     }
 
     setTimeout(() => {
+      // The simulator plays the FIELD side of the workflow: the load is
+      // recorded from the parchi and goes to the office as a PENDING
+      // entry. Nothing is stocked or posted until the office verifies it
+      // (Deliveries → Pending Verification) and the arrival is confirmed.
+      // A rate typed here is only a suggestion — approval pre-fills it.
       const created = DemoStore.addFuelDispatch({
         vendorId: fuelVendorId,
-        vendorName: selectedVendor ? selectedVendor.name : "Punjab Agro Biomass Energy Pvt Ltd",
+        vendorName: selectedVendor ? selectedVendor.name : "Abdul Ghaffar Traders",
         fuelType: fuelType,
         targetSite: activeBoiler.siteName,
         boilerId: activeBoiler.id,
@@ -180,27 +184,19 @@ export default function SimulatorPage() {
         ratePerTon: rate,
         totalCostPkr: Math.round(dispT * rate),
         dispatchDate: new Date().toISOString().slice(0, 10),
-        deliveryDate: new Date().toISOString().slice(0, 10),
+        deliveryDate: "",
         status: "Dispatched",
+        verificationStatus: "pending",
+        enteredBy: `${activeWorker ? activeWorker.name : "Field Team"} (Simulator)`,
         weighbridgeSlipPhotoUrl: "https://images.unsplash.com/photo-1558618666-fcd25c85cd64?w=800&auto=format&fit=crop&q=80",
         moisturePct: parseFloat(fuelMoisture) || 0,
         gcvKcalPerKg: parseFloat(fuelGcv) || 0,
       });
 
-      const confirmed = DemoStore.confirmFuelDelivery(created.id, recvT, {
-        performedBy: activeWorker ? activeWorker.name : "Site Supervisor",
-      });
-
       setSubmitting(false);
-      if (confirmed) {
-        triggerNotification(
-          confirmed.status === "Shortfall Under Dispute"
-            ? `Fuel delivery ${confirmed.dispatchNo} confirmed at ${recvT}t — shortfall beyond tolerance, marked Under Dispute. Stock and ledger updated.`
-            : `Fuel delivery ${confirmed.dispatchNo} confirmed at ${recvT}t & stock intake updated!`
-        );
-      } else {
-        triggerNotification(`Dispatch ${created.dispatchNo} created, but the delivery could not be confirmed — check it on the Deliveries page.`);
-      }
+      triggerNotification(
+        `Fuel entry ${created.dispatchNo} sent to the office verification queue — it counts for nothing until the office checks the parchi, sets the rate and approves it on the Deliveries page.`
+      );
     }, 250);
   };
 

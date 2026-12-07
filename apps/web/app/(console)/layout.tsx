@@ -188,10 +188,15 @@ export default function ConsoleLayout({
 
   const [rolePermissions, setRolePermissions] = useState<Record<string, DemoRolePermissions>>({});
 
+  const [pendingFuelCount, setPendingFuelCount] = useState(0);
+
   const refreshUser = () => {
     setActiveUser(DemoStore.getActiveUser());
     setAllUsers(DemoStore.getUserAccounts());
     setRolePermissions(DemoStore.getRolePermissions());
+    // Field fuel entries waiting for office verification — the badge on
+    // the Deliveries menu item makes the queue impossible to miss.
+    setPendingFuelCount(DemoStore.getPendingFuelEntries().length);
   };
 
   const canSeeItem = (item: NavItem): boolean => {
@@ -333,6 +338,16 @@ export default function ConsoleLayout({
           )}
           <Icon className={`w-5 h-5 shrink-0 ${active ? "text-white" : "text-gray-500"}`} />
           {!iconOnly && <span className="truncate">{item.label}</span>}
+          {item.href === "/deliveries" && pendingFuelCount > 0 && (
+            <span
+              className={`ml-auto shrink-0 min-w-[22px] h-[22px] px-1.5 rounded-full text-[11px] font-black flex items-center justify-center ${
+                active ? "bg-white text-[#FF6600]" : "bg-amber-400 text-amber-950"
+              }`}
+              title={`${pendingFuelCount} fuel entries waiting for office verification`}
+            >
+              {pendingFuelCount}
+            </span>
+          )}
         </Link>
       </li>
     );

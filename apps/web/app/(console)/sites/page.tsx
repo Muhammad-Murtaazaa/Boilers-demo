@@ -244,7 +244,6 @@ function SitesGrid({
                     {s.supervisor ? (
                       <div className="flex items-center justify-between p-2 rounded-xl bg-amber-50/70 border border-amber-200/60">
                         <div className="flex items-center gap-2 min-w-0">
-                          {/* eslint-disable-next-line @next/next/no-img-element */}
                           <img
                             src={s.supervisor.avatar}
                             alt={s.supervisor.name}
@@ -272,7 +271,6 @@ function SitesGrid({
                       <div className="flex items-center justify-between p-2 rounded-xl bg-blue-50/70 border border-blue-200/60">
                         <div className="flex items-center gap-2 min-w-0">
                           {s.foreman.avatar && (
-                            // eslint-disable-next-line @next/next/no-img-element
                             <img
                               src={s.foreman.avatar}
                               alt={s.foreman.name}

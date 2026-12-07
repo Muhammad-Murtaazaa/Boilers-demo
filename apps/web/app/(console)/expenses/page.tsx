@@ -47,6 +47,34 @@ export default function ExpensesConsolePage() {
 
   // Modal 1: Quick Log Running Expense
   const [modalOpen, setModalOpen] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<DemoExpense | null>(null);
+  const [editingVoucher, setEditingVoucher] = useState<DemoVoucher | null>(null);
+
+  const openEditExpense = (exp: DemoExpense) => {
+    setEditingExpense(exp);
+    setTargetBoilerId(exp.boilerId);
+    setAmount(String(exp.amount));
+    setCategory(exp.category);
+    setDescription(exp.description);
+    setLoggedBy(exp.loggedBy);
+    setExpError("");
+    setModalOpen(true);
+  };
+
+  const openEditVoucher = (v: DemoVoucher) => {
+    setEditingVoucher(v);
+    setVchType(v.type);
+    setVchPayee(v.payee);
+    setVchAmount(String(v.amount));
+    setVchCategory(v.category);
+    setVchBoilerId(v.boilerId ?? "");
+    setVchPaymentMode(v.paymentMode);
+    setVchRefDoc(v.referenceDoc);
+    setVchDesc(v.description);
+    setVchMonth(v.month);
+    setVchError("");
+    setIsVoucherModalOpen(true);
+  };
   const [targetBoilerId, setTargetBoilerId] = useState("");
   const [amount, setAmount] = useState("");
   const [expError, setExpError] = useState("");
@@ -142,6 +170,26 @@ export default function ExpensesConsolePage() {
     }
     setExpError("");
 
+    if (editingExpense) {
+      const updated = DemoStore.updateExpense(editingExpense.id, {
+        boilerId: b.id,
+        boilerModel: b.model,
+        siteName: b.siteName,
+        amount: parseFloat(amount) || 0,
+        category,
+        description: description || `${category} refill`,
+        loggedBy: loggedBy || "Site Operator",
+      });
+      if (!updated) {
+        setExpError("This expense could not be saved — the amount must be greater than Rs. 0.");
+        return;
+      }
+      setEditingExpense(null);
+      setDescription("");
+      setModalOpen(false);
+      return;
+    }
+
     DemoStore.addExpense({
       boilerId: b.id,
       boilerModel: b.model,
@@ -165,6 +213,31 @@ export default function ExpensesConsolePage() {
       return;
     }
     setVchError("");
+
+    if (editingVoucher) {
+      const updated = DemoStore.updateVoucher(editingVoucher.id, {
+        month: vchMonth,
+        type: vchType,
+        payee: vchPayee || "Chenab Operations Crew",
+        amount: parseFloat(vchAmount) || 0,
+        category: vchCategory,
+        siteName: b ? b.siteName : editingVoucher.siteName,
+        boilerId: b?.id,
+        boilerModel: b?.model,
+        paymentMode: vchPaymentMode,
+        referenceDoc: vchRefDoc || "Invoice Ref #001",
+        description: vchDesc || `${vchType} disbursement for ${vchCategory}`,
+      });
+      if (!updated) {
+        setVchError("This voucher could not be saved — the amount must be greater than Rs. 0 and a payee is required.");
+        return;
+      }
+      setEditingVoucher(null);
+      setIsVoucherModalOpen(false);
+      setVchDesc("");
+      setVchPayee("");
+      return;
+    }
 
     DemoStore.addVoucher({
       date: new Date().toISOString().slice(0, 10),
@@ -231,7 +304,7 @@ export default function ExpensesConsolePage() {
 
         <div className="flex items-center gap-2 flex-wrap">
           <button
-            onClick={() => setIsVoucherModalOpen(true)}
+            onClick={() => { setEditingVoucher(null); setVchError(""); setIsVoucherModalOpen(true); }}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-gray-700 bg-white hover:bg-gray-50 border border-gray-200 rounded-xl transition-all shadow-sm"
           >
             <Receipt className="w-4 h-4 text-[#FF6600]" />
@@ -239,7 +312,7 @@ export default function ExpensesConsolePage() {
           </button>
 
           <button
-            onClick={() => setModalOpen(true)}
+            onClick={() => { setEditingExpense(null); setExpError(""); setModalOpen(true); }}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
           >
             <Plus className="w-4 h-4" />
@@ -427,10 +500,18 @@ export default function ExpensesConsolePage() {
                         {exp.date}
                       </td>
                       <td className="py-3 px-4 text-right">
-                        <DeleteButton
-                          recordName={`expense — "${exp.description} (${exp.category}) at ${exp.siteName}, Rs. ${exp.amount.toLocaleString("en-PK")}"`}
-                          onDelete={() => DemoStore.deleteExpense(exp.id)}
-                        />
+                        <div className="flex items-center justify-end gap-1">
+                          <button
+                            onClick={() => openEditExpense(exp)}
+                            className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
+                          >
+                            Edit
+                          </button>
+                          <DeleteButton
+                            recordName={`expense — "${exp.description} (${exp.category}) at ${exp.siteName}, Rs. ${exp.amount.toLocaleString("en-PK")}"`}
+                            onDelete={() => DemoStore.deleteExpense(exp.id)}
+                          />
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -543,6 +624,12 @@ export default function ExpensesConsolePage() {
                             className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
                           >
                             View Voucher
+                          </button>
+                          <button
+                            onClick={() => openEditVoucher(vch)}
+                            className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
+                          >
+                            Edit
                           </button>
                           <DeleteButton
                             recordName={`voucher — "${vch.voucherNumber}, Rs. ${vch.amount.toLocaleString("en-PK")}"`}
@@ -673,7 +760,7 @@ export default function ExpensesConsolePage() {
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
           <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <h3 className="font-extrabold text-base text-gray-900">Log Running Expense</h3>
+              <h3 className="font-extrabold text-base text-gray-900">{editingExpense ? "Edit Running Expense" : "Log Running Expense"}</h3>
               <button onClick={() => setModalOpen(false)} className="p-1 text-gray-400 hover:text-gray-600 rounded-lg">
                 <X className="w-4 h-4" />
               </button>
@@ -714,7 +801,7 @@ export default function ExpensesConsolePage() {
                   <label className="block text-xs font-bold text-gray-700 mb-1">Category</label>
                   <select
                     value={category}
-                    onChange={(e) => setCategory(e.target.value as any)}
+                    onChange={(e) => setCategory(e.target.value as DemoExpense["category"])}
                     className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                   >
                     {expenseCategories.filter((c) => c !== "All").map((c) => (
@@ -758,7 +845,7 @@ export default function ExpensesConsolePage() {
                   type="submit"
                   className="px-5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
                 >
-                  Submit Expense
+                  {editingExpense ? "Save Changes" : "Submit Expense"}
                 </button>
               </div>
             </form>
@@ -772,7 +859,7 @@ export default function ExpensesConsolePage() {
           <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl border border-gray-100">
             <div className="flex items-center justify-between pb-3 border-b border-gray-100">
               <div>
-                <h3 className="font-extrabold text-base text-gray-900">Create Financial Voucher</h3>
+                <h3 className="font-extrabold text-base text-gray-900">{editingVoucher ? `Edit Voucher — ${editingVoucher.voucherNumber}` : "Create Financial Voucher"}</h3>
                 <p className="text-xs text-gray-500">
                   Generate formal payment vouchers, cash vouchers, or fuel purchase allocations.
                 </p>
@@ -791,7 +878,7 @@ export default function ExpensesConsolePage() {
                   <label className="block text-xs font-bold text-gray-700 mb-1">Voucher Type</label>
                   <select
                     value={vchType}
-                    onChange={(e) => setVchType(e.target.value as any)}
+                    onChange={(e) => setVchType(e.target.value as DemoVoucher["type"])}
                     className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                   >
                     <option value="Payment Voucher">Payment Voucher</option>
@@ -845,7 +932,7 @@ export default function ExpensesConsolePage() {
                   <label className="block text-xs font-bold text-gray-700 mb-1">Payment Mode</label>
                   <select
                     value={vchPaymentMode}
-                    onChange={(e) => setVchPaymentMode(e.target.value as any)}
+                    onChange={(e) => setVchPaymentMode(e.target.value as DemoVoucher["paymentMode"])}
                     className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
                   >
                     <option value="Bank Transfer">Bank Transfer</option>
@@ -925,7 +1012,7 @@ export default function ExpensesConsolePage() {
                   type="submit"
                   className="px-5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
                 >
-                  Issue Voucher
+                  {editingVoucher ? "Save Changes" : "Issue Voucher"}
                 </button>
               </div>
             </form>
