@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Flame, LayoutDashboard, Smartphone, Users, ArrowRight } from "lucide-react";
+import { Flame, LayoutDashboard, Smartphone, BookOpenCheck, ArrowRight } from "lucide-react";
 
 export default function Home() {
   return (
@@ -31,14 +31,14 @@ export default function Home() {
         <div className="text-center space-y-4 max-w-3xl mx-auto">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white border border-gray-200 shadow-2xs text-xs font-semibold text-gray-700">
             <span className="w-2 h-2 rounded-full bg-[#FF6600]" />
-            <span>Industrial Steam Operations • Facility Fleet Management</span>
+            <span>Fuel by Monds • Steam by Tons • Vendor & Client Ledgers</span>
           </div>
           <h1 className="text-4xl md:text-6xl font-extrabold tracking-tight font-[family-name:var(--font-display)] text-gray-900 leading-tight">
             Industrial Boilers, <br className="hidden md:inline" />
             <span className="text-[#FF6600]">Managed With Certainty.</span>
           </h1>
           <p className="text-base md:text-lg text-gray-600 max-w-2xl mx-auto font-normal">
-            A purpose-built operations platform for tracking site boiler deployments, stationing operators, and logging daily running expenses with instant sync.
+            Vendors deliver fuel by vehicle load to our factory sites, foremen log it from the field app, and head office tallies, approves and settles by cheque — vendor, client and bank ledgers always in step.
           </p>
         </div>
 
@@ -55,54 +55,54 @@ export default function Home() {
               </div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-bold font-[family-name:var(--font-display)] text-gray-900">
-                  Boilers Dashboard
+                  Admin Console
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-100 text-[#FF6600] font-bold">
-                  FLEET
+                  OFFICE
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-2 leading-relaxed">
-                4-column fleet view matching the reference design. Inspect site locations, view assigned operators, track daily running costs, and open detailed boiler drawers.
+                Approvals, fuel deliveries, warehouse stock, steam log, expenses, payroll and reports — everything head office tallies and approves.
               </p>
             </div>
 
             <div className="mt-8 pt-4 border-t border-gray-100 flex items-center justify-between text-xs font-bold text-[#FF6600] group-hover:translate-x-1 transition-transform">
-              <span>Open Boilers Dashboard</span>
+              <span>Open Admin Console</span>
               <ArrowRight className="w-4 h-4" />
             </div>
           </Link>
 
-          {/* Surface 2: HRM Staff */}
+          {/* Surface 2: Ledgers & Reports */}
           <Link
-            href="/hr"
+            href="/ledgers"
             className="group p-7 bg-white border border-gray-200 hover:border-[#FF6600] rounded-3xl shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between"
           >
             <div>
               <div className="w-12 h-12 rounded-2xl bg-sky-50 text-sky-600 border border-sky-200 flex items-center justify-center mb-5 group-hover:scale-105 transition-transform">
-                <Users className="w-6 h-6" />
+                <BookOpenCheck className="w-6 h-6" />
               </div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-bold font-[family-name:var(--font-display)] text-gray-900">
-                  Staff & HRM
+                  Ledgers & Reports
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-sky-100 text-sky-600 font-bold">
-                  HRM
+                  FINANCE
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-2 leading-relaxed">
-                Full workforce console to add new staff, manage operators, assign technicians to specific boilers, and configure morning, evening, and night shifts.
+                Vendor, client and Alfalah Bank / Cash ledgers in the client's own format — PV, SV, CP and CR vouchers, cheque register and factory-wise reports.
               </p>
             </div>
 
             <div className="mt-8 pt-4 border-t border-gray-100 flex items-center justify-between text-xs font-bold text-sky-600 group-hover:translate-x-1 transition-transform">
-              <span>Manage Staff & Shifts</span>
+              <span>Open Ledgers & Reports</span>
               <ArrowRight className="w-4 h-4" />
             </div>
           </Link>
 
-          {/* Surface 3: Mobile Simulator */}
+          {/* Surface 3: Foreman Field App */}
           <Link
-            href="/simulator"
+            href="/f/home"
             className="group p-7 bg-white border border-gray-200 hover:border-[#FF6600] rounded-3xl shadow-sm hover:shadow-xl transition-all duration-300 flex flex-col justify-between"
           >
             <div>
@@ -111,19 +111,19 @@ export default function Home() {
               </div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-bold font-[family-name:var(--font-display)] text-gray-900">
-                  Mobile Simulation
+                  Foreman Field App
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-600 font-bold">
-                  MOBILE
+                  FIELD
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-2 leading-relaxed">
-                Interactive smartphone simulator where field operators log boiler running expenses with instant live sync back to the main console.
+                The foreman's phone app: enter fuel loads with vehicle number and receipt photo, site expenses, steam shift log, warehouse dispatch and staff salary — synced live to head office.
               </p>
             </div>
 
             <div className="mt-8 pt-4 border-t border-gray-100 flex items-center justify-between text-xs font-bold text-emerald-600 group-hover:translate-x-1 transition-transform">
-              <span>Launch Mobile Simulation</span>
+              <span>Launch Foreman Field App</span>
               <ArrowRight className="w-4 h-4" />
             </div>
           </Link>
@@ -138,8 +138,8 @@ export default function Home() {
               New here? <span className="text-[#FF6600]">Start in 30 seconds.</span>
             </div>
             <p className="text-sm text-gray-300 mt-1 leading-relaxed">
-              Open the Dashboard, pick your job from your name at the top right (Foreman,
-              Supervisor, Accounts…) and the menu shows just your pages. Tap
+              Open the Dashboard, pick your job from your name at the top right (Admin,
+              Accounts, Plant Manager, Foreman) and the menu shows just your pages. Tap
               <strong className="text-white"> Help / Getting Started</strong> any time — no training needed.
             </p>
           </div>
@@ -158,9 +158,9 @@ export default function Home() {
         <div>Stoker Boilers • Client Operations Demo</div>
         <div className="flex items-center gap-4">
           <Link href="/dashboard" className="hover:text-gray-900">Dashboard</Link>
-          <Link href="/hr" className="hover:text-gray-900">Staff HRM</Link>
-          <Link href="/simulator" className="hover:text-gray-900">Mobile Sim</Link>
-          <Link href="/f/home" className="hover:text-gray-900">Field PWA</Link>
+          <Link href="/ledgers" className="hover:text-gray-900">Ledgers</Link>
+          <Link href="/payroll" className="hover:text-gray-900">Payroll</Link>
+          <Link href="/f/home" className="hover:text-gray-900">Field App</Link>
         </div>
       </footer>
     </main>

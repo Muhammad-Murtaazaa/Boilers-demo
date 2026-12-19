@@ -1,158 +1,183 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { Button } from "@stoker/ui";
-import { fieldDb, drainOutbox, isOnline, OutboxItem } from "@stoker/field-sync";
-import { RefreshCw, Wifi, WifiOff, Clock } from "lucide-react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  CircleCheck,
+  Clock,
+  Hourglass,
+  RefreshCw,
+  Wifi,
+  WifiOff,
+} from "lucide-react";
+import { DemoStore, getSyncStatus, subscribeSyncStatus } from "../../../demo-store";
+import type { SyncStatus } from "../../../demo-store";
+import {
+  PageHeader,
+  SiteBar,
+  cardCls,
+  isMine,
+  useFieldContext,
+} from "../_components/field-kit";
 
 export default function FieldSyncPage() {
+  const ctx = useFieldContext();
   const [online, setOnline] = useState(true);
-  const [items, setItems] = useState<OutboxItem[]>([]);
-  const [syncing, setSyncing] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-
-  const loadOutbox = async () => {
-    setOnline(isOnline());
-    try {
-      const allItems = await fieldDb.outbox.orderBy("createdAt").reverse().toArray();
-      setItems(allItems);
-    } catch {
-      // IndexedDB might be unavailable during SSR
-    }
-  };
+  const [sync, setSync] = useState<SyncStatus>(() => getSyncStatus());
+  const [checkedAt, setCheckedAt] = useState<string | null>(null);
 
   useEffect(() => {
-    loadOutbox();
-    const handleOnline = () => {
-      setOnline(true);
-      drainOutbox().then(loadOutbox);
-    };
-    const handleOffline = () => setOnline(false);
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-
+    const update = () => setOnline(navigator.onLine);
+    update();
+    window.addEventListener("online", update);
+    window.addEventListener("offline", update);
+    const unsub = subscribeSyncStatus(setSync);
     return () => {
-      window.removeEventListener("online", handleOnline);
-      window.removeEventListener("offline", handleOffline);
+      window.removeEventListener("online", update);
+      window.removeEventListener("offline", update);
+      unsub();
     };
   }, []);
 
-  const handleDrain = async () => {
-    setSyncing(true);
-    setMessage(null);
-    try {
-      const res = await drainOutbox();
-      setMessage(`Synced ${res.synced} events (${res.failed} retries pending)`);
-      await loadOutbox();
-    } catch {
-      setMessage("Sync encountered an issue");
-    } finally {
-      setSyncing(false);
-    }
-  };
+  const pendingFuel = DemoStore.getFuelEntries().filter(
+    (e) => isMine(ctx, e) && e.status === "pending"
+  ).length;
+  const pendingExpenses = DemoStore.getExpenses().filter(
+    (e) => isMine(ctx, e) && e.status === "pending"
+  ).length;
+  const pendingSteam = DemoStore.getSteamEntries().filter(
+    (e) => isMine(ctx, e) && e.status === "pending"
+  ).length;
 
-  const pendingCount = items.filter((i) => i.status === "pending" || i.status === "syncing").length;
+  const live = online && sync === "live";
 
   return (
     <div className="space-y-4">
-      {/* Network State Card */}
-      <div className="p-4 bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-card)]">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            {online ? (
-              <div className="w-8 h-8 rounded-full bg-[var(--ok-sunk)] flex items-center justify-center text-[var(--ok)]">
-                <Wifi className="w-4 h-4" />
+      <PageHeader
+        title="Sync Status"
+        subtitle="Entries office software ke saath khud sync hoti hain."
+      />
+      <SiteBar ctx={ctx} />
+
+      <section className={`${cardCls} space-y-3`} aria-label="Connection status">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <span
+              className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${
+                live
+                  ? "bg-emerald-50 text-emerald-600"
+                  : sync === "syncing" && online
+                    ? "bg-amber-50 text-amber-600"
+                    : "bg-red-50 text-red-600"
+              }`}
+            >
+              {online ? <Wifi className="w-6 h-6" /> : <WifiOff className="w-6 h-6" />}
+            </span>
+            <div className="min-w-0">
+              <div className="text-base font-extrabold text-gray-900">
+                {!online
+                  ? "Offline — internet nahi"
+                  : sync === "live"
+                    ? "Live — sab sync hai"
+                    : sync === "syncing"
+                      ? "Sync ho raha hai…"
+                      : "Server se rabta nahi"}
               </div>
-            ) : (
-              <div className="w-8 h-8 rounded-full bg-[var(--danger-sunk)] flex items-center justify-center text-[var(--danger)]">
-                <WifiOff className="w-4 h-4" />
-              </div>
-            )}
-            <div>
-              <div className="text-sm font-bold text-[var(--ink)] font-[family-name:var(--font-display)]">
-                {online ? "Connected (Online)" : "Offline Mode (Queuing)"}
-              </div>
-              <div className="text-xs text-[var(--ink-3)]">
-                {online ? "Changes sync automatically to console" : "Actions stored in device IndexedDB"}
+              <div className="text-xs text-gray-500 font-medium">
+                {!online
+                  ? "Entries phone par save hain; internet aate hi office ko chali jayengi."
+                  : sync === "live"
+                    ? "Office ko aapki entries foran dikhti hain, aur approvals yahan aa jate hain."
+                    : "Thora wait karein — data khud dobara sync ho jayega."}
               </div>
             </div>
           </div>
-          <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-[var(--surface-sunk)] text-[var(--ink-2)] border border-[var(--line)]">
-            {pendingCount} Pending
+          <span
+            className={`px-2.5 py-1 rounded-full text-xs font-extrabold border shrink-0 ${
+              live
+                ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                : "bg-amber-50 text-amber-700 border-amber-200"
+            }`}
+          >
+            {live ? "LIVE" : sync.toUpperCase()}
           </span>
         </div>
 
-        <div className="mt-4 pt-3 border-t border-[var(--line)] flex gap-2">
-          <Button
-            variant="primary"
-            className="flex-1 h-10 text-xs font-semibold"
-            disabled={syncing || !online}
-            onClick={handleDrain}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${syncing ? "animate-spin" : ""}`} />
-            {syncing ? "Syncing Outbox..." : "Sync Now"}
-          </Button>
-
-          <Button
-            variant="secondary"
-            className="h-10 text-xs"
-            onClick={loadOutbox}
-          >
-            Refresh
-          </Button>
-        </div>
-
-        {message && (
-          <div className="mt-3 p-2.5 bg-[var(--surface-sunk)] border border-[var(--line)] text-xs text-[var(--ink-2)] rounded-[var(--radius-control)]">
-            {message}
-          </div>
+        <button
+          type="button"
+          onClick={() => {
+            setOnline(navigator.onLine);
+            setSync(getSyncStatus());
+            setCheckedAt(
+              new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi" })
+            );
+          }}
+          className="w-full min-h-[52px] bg-gray-900 active:bg-black text-white font-extrabold text-sm rounded-2xl flex items-center justify-center gap-2"
+        >
+          <RefreshCw className="w-4 h-4" /> Dobara check karein
+        </button>
+        {checkedAt && (
+          <p className="text-xs text-gray-400 font-medium text-center">
+            Last checked {checkedAt} (Pakistan time)
+          </p>
         )}
-      </div>
+      </section>
 
-      {/* Outbox Items List */}
-      <div className="p-4 bg-[var(--surface)] border border-[var(--line)] rounded-[var(--radius-card)] space-y-3">
-        <h2 className="text-sm font-semibold text-[var(--ink)] flex items-center gap-1.5">
-          <Clock className="w-4 h-4 text-[var(--ink-3)]" />
-          <span>Local IndexedDB Queue ({items.length} total)</span>
+      <section className={cardCls} aria-label="Approval queue">
+        <h2 className="text-sm font-extrabold text-gray-900 flex items-center gap-1.5 mb-2">
+          <Hourglass className="w-4 h-4 text-[#FF6600]" /> Office approval queue
         </h2>
+        <ul className="divide-y divide-gray-100 text-sm">
+          {[
+            { href: "/f/fuel-entry", label: "Fuel loads pending", count: pendingFuel },
+            { href: "/f/expenses", label: "Expenses pending", count: pendingExpenses },
+            { href: "/f/steam", label: "Steam logs pending", count: pendingSteam },
+          ].map((row) => (
+            <li key={row.href}>
+              <Link
+                href={row.href}
+                className="py-3 flex items-center justify-between gap-3 font-semibold text-gray-700"
+              >
+                <span>{row.label}</span>
+                <span
+                  className={`min-w-8 h-8 px-2 rounded-full flex items-center justify-center font-extrabold tabular-nums ${
+                    row.count > 0
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-emerald-100 text-emerald-800"
+                  }`}
+                >
+                  {row.count}
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+        <p className="text-xs text-gray-400 mt-2 flex items-start gap-1.5">
+          <Clock className="w-3.5 h-3.5 mt-px shrink-0" />
+          Pending ka matlab hai entry office tak pohanch gayi hai — rate/approval office
+          lagayega. Approve hote hi status yahan badal jayega.
+        </p>
+      </section>
 
-        {items.length === 0 ? (
-          <div className="py-6 text-center text-xs text-[var(--ink-3)]">
-            Outbox queue is empty. All device actions are up to date!
+      <section className={cardCls} aria-label="Account">
+        <h2 className="text-sm font-extrabold text-gray-900 flex items-center gap-1.5 mb-2">
+          <CircleCheck className="w-4 h-4 text-emerald-600" /> Signed in
+        </h2>
+        <dl className="text-sm space-y-1.5">
+          <div className="flex justify-between gap-3">
+            <dt className="text-gray-400 font-medium">Name</dt>
+            <dd className="font-bold text-gray-900">{ctx.enteredBy}</dd>
           </div>
-        ) : (
-          <div className="divide-y divide-[var(--line)] text-xs">
-            {items.map((item) => (
-              <div key={item.id} className="py-2.5 flex items-center justify-between">
-                <div className="space-y-0.5 max-w-[70%]">
-                  <div className="font-semibold text-[var(--ink)] truncate">{item.name}</div>
-                  <div className="text-[10px] text-[var(--ink-3)] font-mono truncate">
-                    UUID: {item.id.slice(0, 18)}...
-                  </div>
-                  <div className="text-[10px] text-[var(--ink-2)]">
-                    {new Date(item.capturedAt).toLocaleTimeString()} • {item.attempts} attempts
-                  </div>
-                </div>
-
-                <div className="text-right">
-                  <span
-                    className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold ${
-                      item.status === "synced"
-                        ? "bg-[var(--ok-sunk)] text-[var(--ok)]"
-                        : item.status === "syncing"
-                        ? "bg-[var(--warning-sunk)] text-[var(--warning)]"
-                        : "bg-[var(--surface-sunk)] text-[var(--ink-2)]"
-                    }`}
-                  >
-                    {item.status.toUpperCase()}
-                  </span>
-                </div>
-              </div>
-            ))}
+          <div className="flex justify-between gap-3">
+            <dt className="text-gray-400 font-medium">Role</dt>
+            <dd className="font-bold text-gray-900">{ctx.user?.role ?? "—"}</dd>
           </div>
-        )}
-      </div>
+          <div className="flex justify-between gap-3">
+            <dt className="text-gray-400 font-medium">Site</dt>
+            <dd className="font-bold text-gray-900 text-right">{ctx.site?.name ?? "—"}</dd>
+          </div>
+        </dl>
+      </section>
     </div>
   );
 }

@@ -10,6 +10,12 @@ import { SHARED_STATE_KEYS } from "../../shared-state-keys";
 // sync engine in app/demo-store.ts), so when one person adds an expense
 // or changes a boiler status, everyone else sees it within seconds.
 //
+// Allowlist = the client-model sb2_* keys in app/shared-state-keys.ts
+// only; anything else a client sends is dropped. A state file holding
+// only pre-rework (stoker_demo_*) collections counts as empty, so the
+// first client-model browser reseeds cleanly instead of adopting
+// stale collections nobody reads anymore.
+//
 // Demo-grade by design: per-collection last-write-wins, no transactions.
 // The file location can be overridden with BOILERS_DATA_FILE; on the VPS
 // it points OUTSIDE the deployed code tree so redeploys never wipe it.
@@ -83,6 +89,12 @@ function pickCollections(input: unknown): Record<string, unknown> {
   return out;
 }
 
+/** True when the stored state holds at least one allowlisted collection. */
+function hasAllowlisted(state: SharedState | null): state is SharedState {
+  if (!state) return false;
+  return Object.keys(state.collections).some((key) => ALLOWLIST.has(key));
+}
+
 function freshState(collections: Record<string, unknown>): SharedState {
   const collectionVersions: Record<string, number> = {};
   for (const key of Object.keys(collections)) collectionVersions[key] = 1;
@@ -99,7 +111,7 @@ function freshState(collections: Record<string, unknown>): SharedState {
 export async function GET(req: NextRequest) {
   try {
     const state = await readState();
-    if (!state) return NextResponse.json({ empty: true });
+    if (!hasAllowlisted(state)) return NextResponse.json({ empty: true });
     if (req.nextUrl.searchParams.get("meta") === "1") {
       return NextResponse.json({
         version: state.version,
@@ -174,7 +186,7 @@ export async function POST(req: NextRequest) {
       const collections = pickCollections(body?.collections);
       if (action === "seed") {
         const existing = await readState();
-        if (existing && Object.keys(existing.collections).length > 0) {
+        if (hasAllowlisted(existing)) {
           return NextResponse.json({
             ok: true,
             seeded: false,
