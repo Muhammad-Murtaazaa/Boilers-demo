@@ -1,553 +1,709 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useEffect, useState } from "react";
+import { Panel, Button } from "@stoker/ui";
 import {
-  Boxes,
-  Plus,
-  Trash2,
-  Users,
-  ShieldCheck,
-  Sliders,
-  CheckCircle2,
   Building2,
   Flame,
-  Check,
+  Landmark,
+  Pencil,
+  Plus,
+  Trash2,
+  Truck,
+  UserCog,
   X,
-  Lock,
-  Tag,
-  Scale,
-  Sparkles,
 } from "lucide-react";
 import {
   DemoStore,
-  DemoStockCategory,
-  DemoStockUnit,
-  DemoUserAccount,
-  DemoRolePermissions,
-  DemoBoiler,
-  DemoClientSetting,
+  type AppUser,
+  type FuelItem,
+  type MoneyAccount,
+  type Role,
+  type Site,
+  type Vendor,
 } from "../../demo-store";
-import DeleteButton from "../_components/DeleteButton";
 
-export default function SettingsConsolePage() {
-  const [activeTab, setActiveTab] = useState<"CATEGORIES_UNITS" | "USERS" | "PERMISSIONS" | "GENERAL" | "CLIENT_RATES">("CATEGORIES_UNITS");
-  const [clientSettings, setClientSettings] = useState<DemoClientSetting[]>([]);
-  
-  // Data State
-  const [categories, setCategories] = useState<DemoStockCategory[]>([]);
-  const [units, setUnits] = useState<DemoStockUnit[]>([]);
-  const [users, setUsers] = useState<DemoUserAccount[]>([]);
-  const [permissions, setPermissions] = useState<Record<string, DemoRolePermissions>>({});
-  const [boilers, setBoilers] = useState<DemoBoiler[]>([]);
-  const [activeUser, setActiveUser] = useState<DemoUserAccount | null>(null);
+// Settings — simple CRUD for the client model: vendors, factory sites and
+// steam rates, fuel items, Alfalah/Cash account openings, users & roles,
+// company name. Vendors/sites are deactivated rather than deleted so their
+// ledgers stay intact (the store has no delete for them, by design).
 
-  // General Settings State
-  const [currency, setCurrency] = useState("PKR (Rs.)");
-  const [tolerancePct, setTolerancePct] = useState("2.0");
-  const [supervisorThreshold, setSupervisorThreshold] = useState("25000.00");
-  const [autoApproveLimit, setAutoApproveLimit] = useState("5000.00");
-  const [savedNotification, setSavedNotification] = useState("");
+// Contract gaps (see module report): the spec mutation list has no
+// addFuelItem and no account-opening update. If the store provides these,
+// we use them; otherwise the tab explains instead of failing silently.
+interface StoreExtras {
+  addFuelItem?: (input: { code: string; name: string }) => FuelItem | null;
+  updateAccount?: (id: string, patch: Partial<MoneyAccount>) => MoneyAccount | null;
+  updateMoneyAccount?: (id: string, patch: Partial<MoneyAccount>) => MoneyAccount | null;
+}
+const extras = DemoStore as typeof DemoStore & StoreExtras;
 
-  // Modals
-  const [isCatModalOpen, setIsCatModalOpen] = useState(false);
-  const [catName, setCatName] = useState("");
-  const [catCode, setCatCode] = useState("");
-  const [catDesc, setCatDesc] = useState("");
+function fmtRs(n: number): string {
+  return `Rs. ${n.toLocaleString("en-PK", { maximumFractionDigits: Number.isInteger(n) ? 0 : 2 })}`;
+}
 
-  const [isUnitModalOpen, setIsUnitModalOpen] = useState(false);
-  const [unitName, setUnitName] = useState("");
-  const [unitAbbr, setUnitAbbr] = useState("");
-  const [unitType, setUnitType] = useState<DemoStockUnit["type"]>("Weight");
+function fmtDate(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return d && m && y ? `${d}/${m}/${y}` : iso;
+}
 
-  const [isUserModalOpen, setIsUserModalOpen] = useState(false);
-  const [userName, setUserName] = useState("");
-  const [userEmail, setUserEmail] = useState("");
-  const [userRole, setUserRole] = useState<DemoUserAccount["role"]>("Boiler Foreman");
-  const [userSite, setUserSite] = useState("");
-  const [userBoilerId, setUserBoilerId] = useState("");
-  const [userPhone, setUserPhone] = useState("+92 300 ");
+const inputCls =
+  "w-full min-h-[44px] px-3 rounded-xl border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-[#FF6600]/40";
+const labelCls = "block text-xs font-bold text-[var(--ink-2)] mb-1 uppercase tracking-wide";
+const editBtnCls =
+  "flex items-center gap-1 px-3 min-h-[44px] rounded-full text-xs font-bold bg-white border border-gray-300 text-gray-700 hover:border-[#FF6600] hover:text-[#FF6600]";
 
-  const generalLoadedRef = useRef(false);
-  const refreshData = () => {
-    if (!generalLoadedRef.current) {
-      generalLoadedRef.current = true;
-      const ops = DemoStore.getOperationalSettings();
-      setCurrency(ops.currency);
-      setTolerancePct(String(ops.tolerancePct));
-      setSupervisorThreshold(String(ops.supervisorThreshold));
-      setAutoApproveLimit(String(ops.autoApproveLimit));
-    }
-    setCategories(DemoStore.getStockCategories());
-    setClientSettings(DemoStore.getClientSettings());
-    setUnits(DemoStore.getStockUnits());
-    setUsers(DemoStore.getUserAccounts());
-    setPermissions(DemoStore.getRolePermissions());
-    const bList = DemoStore.getBoilers();
-    setBoilers(bList);
-    setActiveUser(DemoStore.getActiveUser());
-    if (bList.length > 0 && !userBoilerId) {
-      setUserBoilerId(bList[0]?.id || "");
-    }
-    if (bList.length > 0 && !userSite) {
-      setUserSite(bList[0]?.siteName || "");
-    }
-  };
+type TabId = "vendors" | "sites" | "fuel" | "accounts" | "users" | "company";
+const TABS: { id: TabId; label: string; icon: typeof Truck }[] = [
+  { id: "vendors", label: "Vendors", icon: Truck },
+  { id: "sites", label: "Sites & Rates", icon: Building2 },
+  { id: "fuel", label: "Fuel Items", icon: Flame },
+  { id: "accounts", label: "Accounts", icon: Landmark },
+  { id: "users", label: "Users & Roles", icon: UserCog },
+  { id: "company", label: "Company", icon: Building2 },
+];
+
+const ROLES: Role[] = ["Admin", "Accounts", "Plant Manager", "Foreman"];
+
+function Modal({
+  title,
+  onClose,
+  onSave,
+  saveLabel,
+  children,
+}: {
+  title: string;
+  onClose: () => void;
+  onSave: () => void;
+  saveLabel: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4">
+      <div className="w-full max-w-lg bg-white rounded-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-extrabold text-gray-900 font-[family-name:var(--font-display)]">{title}</h2>
+          <button onClick={onClose} aria-label="Close" className="p-2">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">{children}</div>
+        <div className="flex justify-end gap-2 pt-2">
+          <button onClick={onClose}
+            className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-white border border-gray-300 text-gray-700">
+            Cancel
+          </button>
+          <button onClick={onSave}
+            className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-[#FF6600] text-white hover:bg-[#e55c00]">
+            {saveLabel}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function Field({
+  label,
+  htmlFor,
+  wide,
+  children,
+}: {
+  label: string;
+  htmlFor: string;
+  wide?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className={wide ? "sm:col-span-2" : ""}>
+      <label className={labelCls} htmlFor={htmlFor}>{label}</label>
+      {children}
+    </div>
+  );
+}
+
+export default function SettingsPage() {
+  const [, setTick] = useState(0);
+  const [tab, setTab] = useState<TabId>("vendors");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  // Vendor form
+  const [vendorModal, setVendorModal] = useState(false);
+  const [editingVendor, setEditingVendor] = useState<Vendor | null>(null);
+  const [vendorForm, setVendorForm] = useState({
+    code: "", name: "", phone: "", city: "", openingBalance: "0",
+    openingDate: "2026-10-31", usualRatePerMond: "", status: "active" as Vendor["status"],
+  });
+
+  // Site form
+  const [siteModal, setSiteModal] = useState(false);
+  const [editingSite, setEditingSite] = useState<Site | null>(null);
+  const [siteForm, setSiteForm] = useState({
+    code: "", name: "", city: "", clientName: "", steamRatePerTon: "",
+    foremanName: "", foremanPhone: "", openingBalance: "0",
+    openingDate: "2026-10-31", status: "active" as Site["status"],
+  });
+
+  // Fuel item add
+  const [fuelForm, setFuelForm] = useState({ code: "", name: "" });
+
+  // Account opening edits, keyed by account id
+  const [accountEdits, setAccountEdits] = useState<Record<string, { openingBalance: string; openingDate: string }>>({});
+
+  // User form
+  const [userModal, setUserModal] = useState(false);
+  const [editingUser, setEditingUser] = useState<AppUser | null>(null);
+  const [userForm, setUserForm] = useState({
+    name: "", role: "Foreman" as Role, siteId: "", phone: "",
+  });
+  const [confirmDeleteUserId, setConfirmDeleteUserId] = useState<string | null>(null);
+
+  // Company
+  const [companyName, setCompanyName] = useState<string | null>(null);
 
   useEffect(() => {
-    refreshData();
-    const unsub = DemoStore.subscribe(refreshData);
+    const unsub = DemoStore.subscribe(() => setTick((t) => t + 1));
     return () => unsub();
   }, []);
 
-  const showSavedBadge = (msg: string) => {
-    setSavedNotification(msg);
-    setTimeout(() => setSavedNotification(""), 3500);
-  };
+  const vendors = DemoStore.getVendors();
+  const sites = DemoStore.getSites();
+  const fuelItems = DemoStore.getFuelItems();
+  const accounts = DemoStore.getAccounts();
+  const users = DemoStore.getUsers();
+  const settings = DemoStore.getSettings();
+  const activeUser = DemoStore.getActiveUser();
+  const warehouse = DemoStore.warehouseSummary();
 
-  // Category Actions
-  const handleAddCategory = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!catName || !catCode) return;
-    DemoStore.addStockCategory({
-      name: catName,
-      code: catCode,
-      description: catDesc || `${catName} industrial stock items`,
+  const fail = (msg: string) => setNotice(msg);
+  const ok = () => setNotice(null);
+
+  // ---- Vendors ------------------------------------------------------------
+  const openAddVendor = () => {
+    setEditingVendor(null);
+    setVendorForm({
+      code: "", name: "", phone: "", city: "", openingBalance: "0",
+      openingDate: "2026-10-31", usualRatePerMond: "", status: "active",
     });
-    setCatName("");
-    setCatCode("");
-    setCatDesc("");
-    setIsCatModalOpen(false);
-    showSavedBadge("Stock category added successfully!");
+    setVendorModal(true);
   };
-
-  const handleDeleteCategory = (id: string) => {
-    if (confirm("Are you sure you want to delete this custom category?")) {
-      DemoStore.deleteStockCategory(id);
-      showSavedBadge("Category removed.");
-    }
-  };
-
-  // Unit Actions
-  const handleAddUnit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!unitName || !unitAbbr) return;
-    DemoStore.addStockUnit({
-      name: unitName,
-      abbreviation: unitAbbr,
-      type: unitType,
+  const openEditVendor = (v: Vendor) => {
+    setEditingVendor(v);
+    setVendorForm({
+      code: v.code, name: v.name, phone: v.phone, city: v.city,
+      openingBalance: String(v.openingBalance), openingDate: v.openingDate,
+      usualRatePerMond: String(v.usualRatePerMond), status: v.status,
     });
-    setUnitName("");
-    setUnitAbbr("");
-    setIsUnitModalOpen(false);
-    showSavedBadge("Stock unit created successfully!");
+    setVendorModal(true);
   };
-
-  const handleDeleteUnit = (id: string) => {
-    if (confirm("Are you sure you want to delete this unit of measure?")) {
-      DemoStore.deleteStockUnit(id);
-      showSavedBadge("Stock unit deleted.");
-    }
-  };
-
-  const [editingUser, setEditingUser] = useState<DemoUserAccount | null>(null);
-
-  const openEditUser = (u: DemoUserAccount) => {
-    setEditingUser(u);
-    setUserName(u.name);
-    setUserEmail(u.email);
-    setUserRole(u.role);
-    setUserSite(u.assignedSite);
-    setUserBoilerId(u.assignedBoilerId ?? "");
-    setUserPhone(u.phone);
-    setIsUserModalOpen(true);
-  };
-
-  // User Actions
-  const handleAddUser = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!userName || !userEmail) return;
-    const selectedBoiler = boilers.find((b) => b.id === userBoilerId);
-    if (editingUser) {
-      DemoStore.updateUserAccount(editingUser.id, {
-        name: userName,
-        email: userEmail,
-        role: userRole,
-        assignedSite: userSite,
-        assignedBoilerId: selectedBoiler?.id,
-        assignedBoilerModel: selectedBoiler?.model,
-        phone: userPhone,
-      });
-      setEditingUser(null);
-      setUserName("");
-      setUserEmail("");
-      setIsUserModalOpen(false);
-      showSavedBadge(`User account for ${userName} (${userRole}) updated!`);
+  const saveVendor = () => {
+    const opening = Number(vendorForm.openingBalance);
+    const rate = Number(vendorForm.usualRatePerMond);
+    if (!vendorForm.code.trim() || !vendorForm.name.trim() || Number.isNaN(opening) || !(rate > 0)) {
+      fail("Vendor code, name, opening balance and a usual rate above zero are required.");
       return;
     }
-    DemoStore.addUserAccount({
-      name: userName,
-      email: userEmail,
-      role: userRole,
-      assignedSite: userSite,
-      assignedBoilerId: selectedBoiler?.id,
-      assignedBoilerModel: selectedBoiler?.model,
-      phone: userPhone,
-      avatar: `https://images.unsplash.com/photo-${1500000000000 + Math.floor(Math.random() * 9999999)}?w=100&auto=format&fit=crop&q=80`,
-      status: "Active",
+    const payload = {
+      code: vendorForm.code.trim(),
+      name: vendorForm.name.trim(),
+      phone: vendorForm.phone.trim(),
+      city: vendorForm.city.trim(),
+      openingBalance: opening,
+      openingDate: vendorForm.openingDate,
+      usualRatePerMond: rate,
+      status: vendorForm.status,
+    };
+    const result = editingVendor
+      ? DemoStore.updateVendor(editingVendor.id, payload)
+      : DemoStore.addVendor(payload);
+    if (!result) return fail("Saving the vendor was refused by the store.");
+    ok();
+    setVendorModal(false);
+  };
+
+  // ---- Sites --------------------------------------------------------------
+  const openAddSite = () => {
+    setEditingSite(null);
+    setSiteForm({
+      code: "", name: "", city: "", clientName: "", steamRatePerTon: "5200",
+      foremanName: "", foremanPhone: "", openingBalance: "0",
+      openingDate: "2026-10-31", status: "active",
     });
-    setUserName("");
-    setUserEmail("");
-    setIsUserModalOpen(false);
-    showSavedBadge(`User account for ${userName} (${userRole}) created!`);
+    setSiteModal(true);
+  };
+  const openEditSite = (s: Site) => {
+    setEditingSite(s);
+    setSiteForm({
+      code: s.code, name: s.name, city: s.city, clientName: s.clientName,
+      steamRatePerTon: String(s.steamRatePerTon), foremanName: s.foremanName,
+      foremanPhone: s.foremanPhone, openingBalance: String(s.openingBalance),
+      openingDate: s.openingDate, status: s.status,
+    });
+    setSiteModal(true);
+  };
+  const saveSite = () => {
+    const rate = Number(siteForm.steamRatePerTon);
+    const opening = Number(siteForm.openingBalance);
+    if (!siteForm.code.trim() || !siteForm.name.trim() || !(rate > 0) || Number.isNaN(opening)) {
+      fail("Site code, name, a steam rate above zero and opening balance are required.");
+      return;
+    }
+    const payload = {
+      code: siteForm.code.trim(),
+      name: siteForm.name.trim(),
+      city: siteForm.city.trim(),
+      clientName: siteForm.clientName.trim(),
+      steamRatePerTon: rate,
+      foremanName: siteForm.foremanName.trim(),
+      foremanPhone: siteForm.foremanPhone.trim(),
+      openingBalance: opening,
+      openingDate: siteForm.openingDate,
+      status: siteForm.status,
+    };
+    const result = editingSite
+      ? DemoStore.updateSite(editingSite.id, payload)
+      : DemoStore.addSite(payload);
+    if (!result) return fail("Saving the site was refused by the store.");
+    ok();
+    setSiteModal(false);
   };
 
-  // Permission Toggle
-  const handleTogglePermission = (role: string, module: keyof DemoRolePermissions, action: string, currentVal: boolean) => {
-    DemoStore.updateRolePermission(role, module, action, !currentVal);
-    showSavedBadge(`Updated ${action} permission for ${role}`);
+  // ---- Fuel items ---------------------------------------------------------
+  const addFuelItem = () => {
+    if (!fuelForm.code.trim() || !fuelForm.name.trim()) {
+      fail("Fuel item code and name are required.");
+      return;
+    }
+    if (!extras.addFuelItem) {
+      fail("The store has no addFuelItem method yet (contract gap — see module report), so new fuel items cannot be saved from here.");
+      return;
+    }
+    const result = extras.addFuelItem({ code: fuelForm.code.trim(), name: fuelForm.name.trim() });
+    if (!result) return fail("Adding the fuel item was refused by the store.");
+    ok();
+    setFuelForm({ code: "", name: "" });
   };
 
-  const rolesList: Array<DemoUserAccount["role"]> = [
-    "Super Admin",
-    "Plant Manager",
-    "Site Supervisor",
-    "Boiler Foreman",
-    "Accounts & Finance",
-  ];
+  // ---- Accounts -----------------------------------------------------------
+  const saveAccount = (account: MoneyAccount) => {
+    const edit = accountEdits[account.id];
+    if (!edit) return;
+    const opening = Number(edit.openingBalance);
+    if (Number.isNaN(opening)) return fail("Opening balance must be a number.");
+    const update = extras.updateAccount ?? extras.updateMoneyAccount;
+    if (!update) {
+      fail("The store has no account-opening update method yet (contract gap — see module report), so openings are view-only for now.");
+      return;
+    }
+    const result = update(account.id, { openingBalance: opening, openingDate: edit.openingDate });
+    if (!result) return fail("Saving the account opening was refused by the store.");
+    ok();
+    setAccountEdits((prev) => {
+      const next = { ...prev };
+      delete next[account.id];
+      return next;
+    });
+  };
+
+  // ---- Users --------------------------------------------------------------
+  const openAddUser = () => {
+    setEditingUser(null);
+    setUserForm({ name: "", role: "Foreman", siteId: sites[0]?.id ?? "", phone: "" });
+    setUserModal(true);
+  };
+  const openEditUser = (u: AppUser) => {
+    setEditingUser(u);
+    setUserForm({ name: u.name, role: u.role, siteId: u.siteId ?? "", phone: u.phone });
+    setUserModal(true);
+  };
+  const saveUser = () => {
+    if (!userForm.name.trim()) return fail("User name is required.");
+    if (userForm.role === "Foreman" && !userForm.siteId) {
+      return fail("A foreman must be assigned to a site.");
+    }
+    const payload = {
+      name: userForm.name.trim(),
+      role: userForm.role,
+      siteId: userForm.role === "Foreman" ? userForm.siteId : null,
+      phone: userForm.phone.trim(),
+    };
+    const result = editingUser
+      ? DemoStore.updateUser(editingUser.id, payload)
+      : DemoStore.addUser(payload);
+    if (!result) return fail("Saving the user was refused by the store.");
+    ok();
+    setUserModal(false);
+  };
+  const deleteUser = (u: AppUser) => {
+    if (confirmDeleteUserId !== u.id) {
+      setConfirmDeleteUserId(u.id);
+      return;
+    }
+    const result = DemoStore.deleteUser(u.id);
+    setConfirmDeleteUserId(null);
+    if (!result) fail(`Deleting ${u.name} was refused — the active user cannot be deleted.`);
+    else ok();
+  };
+
+  // ---- Company ------------------------------------------------------------
+  const saveCompany = () => {
+    const name = (companyName ?? settings.companyName).trim();
+    if (!name) return fail("Company name cannot be empty.");
+    DemoStore.updateSettings({ companyName: name });
+    ok();
+    setCompanyName(null);
+  };
+
+  const statusPill = (status: "active" | "inactive") => (
+    <span
+      className={`inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+        status === "active"
+          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+          : "bg-gray-100 text-gray-500 border-gray-200"
+      }`}
+    >
+      {status === "active" ? "Active" : "Inactive"}
+    </span>
+  );
 
   return (
     <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-[#FF6600] uppercase tracking-wider">
-              Control Panel
-            </span>
-            <span className="text-xs text-gray-500 font-medium">Enterprise Configuration</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900 mt-1">
-            Settings & Permissions
-          </h1>
-          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-            Configure stock categories, units of measure, user role assignments, and granular security matrices.
-          </p>
-        </div>
-
-        {savedNotification && (
-          <div className="flex items-center gap-2 px-3.5 py-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold rounded-xl shadow-sm animate-in fade-in slide-in-from-top duration-200">
-            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-            <span>{savedNotification}</span>
-          </div>
-        )}
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight text-[var(--ink)] font-[family-name:var(--font-display)]">
+          Settings
+        </h1>
+        <p className="text-sm text-[var(--ink-3)] mt-1">
+          Vendors, factory sites and steam rates, fuel items, account openings, users and roles.
+          Opening balances feed the ledgers directly — change them with care.
+        </p>
       </div>
 
-      {/* Tabs */}
-      <div className="flex border-b border-gray-200 overflow-x-auto scrollbar-none gap-2">
-        <button
-          onClick={() => setActiveTab("CATEGORIES_UNITS")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "CATEGORIES_UNITS"
-              ? "border-[#FF6600] text-[#FF6600]"
-              : "border-transparent text-gray-500 hover:text-gray-900"
-          }`}
-        >
-          <Tag className="w-4 h-4" />
-          <span>Stock Categories & Units</span>
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-gray-100 text-gray-600 font-semibold">
-            {categories.length + units.length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("USERS")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "USERS"
-              ? "border-[#FF6600] text-[#FF6600]"
-              : "border-transparent text-gray-500 hover:text-gray-900"
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>User Accounts</span>
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-gray-100 text-gray-600 font-semibold">
-            {users.length}
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("PERMISSIONS")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "PERMISSIONS"
-              ? "border-[#FF6600] text-[#FF6600]"
-              : "border-transparent text-gray-500 hover:text-gray-900"
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>Role Permission Matrix</span>
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-orange-100 text-[#FF6600] font-semibold">
-            Customizable
-          </span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("GENERAL")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "GENERAL"
-              ? "border-[#FF6600] text-[#FF6600]"
-              : "border-transparent text-gray-500 hover:text-gray-900"
-          }`}
-        >
-          <Sliders className="w-4 h-4" />
-          <span>Operations & Currency</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("CLIENT_RATES")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "CLIENT_RATES"
-              ? "border-[#FF6600] text-[#FF6600]"
-              : "border-transparent text-gray-500 hover:text-gray-900"
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Client Rates &amp; Tax</span>
-          <span className="px-1.5 py-0.5 rounded-full text-[10px] bg-gray-100 text-gray-600 font-semibold">
-            {clientSettings.length}
-          </span>
-        </button>
-      </div>
-
-      {/* TAB 1: STOCK CATEGORIES & UNITS */}
-      {activeTab === "CATEGORIES_UNITS" && (
-        <div className="space-y-8">
-          {/* Section A: Stock Categories */}
-          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
-                    Stock Categories
-                  </h2>
-                  <span className="text-xs px-2 py-0.5 bg-gray-100 text-gray-600 rounded-full font-medium">
-                    Predefined & User Custom
-                  </span>
-                </div>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Assigned when registering new stock items and referenced in procurement orders and shift stock disbursements.
-                </p>
-              </div>
-
-              <button
-                onClick={() => setIsCatModalOpen(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Stock Category</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              {categories.map((cat) => (
-                <div
-                  key={cat.id}
-                  className="p-4 rounded-xl border border-gray-200/80 hover:border-orange-300 bg-[#FAFBFD] transition-all hover:shadow-sm flex flex-col justify-between gap-3"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="font-extrabold text-xs text-gray-900">{cat.name}</span>
-                      <span className="font-mono text-[10px] font-bold px-2 py-0.5 rounded bg-gray-200/70 text-gray-700">
-                        {cat.code}
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-gray-500 line-clamp-2">{cat.description}</p>
-                  </div>
-
-                  <div className="flex items-center justify-between pt-2 border-t border-gray-100">
-                    <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider">
-                      {cat.isPredefined ? "System Predefined" : "User Defined"}
-                    </span>
-                    {!cat.isPredefined && (
-                      <button
-                        onClick={() => handleDeleteCategory(cat.id)}
-                        className="text-gray-400 hover:text-rose-600 p-1 rounded transition-colors"
-                        title="Delete custom category"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Section B: Stock Units of Measure */}
-          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
-                    Units of Measure (UOM)
-                  </h2>
-                  <span className="text-xs px-2 py-0.5 bg-gray-100 text-gray-600 rounded-full font-medium">
-                    Standard & Custom Units
-                  </span>
-                </div>
-                <p className="text-xs text-gray-500 mt-0.5">
-                  Used for bulk biomass weighments, chemical liquid volumes, spares counts, and boiler consumption.
-                </p>
-              </div>
-
-              <button
-                onClick={() => setIsUnitModalOpen(true)}
-                className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#181B20] hover:bg-black rounded-xl shadow-sm transition-all shrink-0"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Add Stock Unit</span>
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-3">
-              {units.map((unit) => (
-                <div
-                  key={unit.id}
-                  className="p-3.5 rounded-xl border border-gray-200/80 bg-[#FAFBFD] flex items-center justify-between hover:border-gray-300 transition-all"
-                >
-                  <div className="space-y-0.5">
-                    <div className="text-xs font-extrabold text-gray-900">{unit.name}</div>
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-mono text-[11px] font-bold text-[#FF6600]">
-                        {unit.abbreviation}
-                      </span>
-                      <span className="text-[10px] text-gray-400">({unit.type})</span>
-                    </div>
-                  </div>
-
-                  {!unit.isPredefined && (
-                    <button
-                      onClick={() => handleDeleteUnit(unit.id)}
-                      className="text-gray-400 hover:text-rose-600 p-1"
-                      title="Remove custom unit"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
+      {notice && (
+        <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <span>{notice}</span>
+          <button onClick={() => setNotice(null)} aria-label="Dismiss" className="shrink-0">
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
-      {/* TAB 2: USER ACCOUNTS & ASSIGNMENTS */}
-      {activeTab === "USERS" && (
-        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
-                Staff & Operator User Accounts
-              </h2>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Multi-user logins with designated roles: Super Admin, Site Supervisor, Boiler Foreman, and Finance.
-              </p>
-            </div>
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Settings sections">
+        {TABS.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={`flex items-center gap-2 px-4 min-h-[44px] rounded-full text-sm font-bold border transition-colors ${
+              tab === id
+                ? "bg-[#181B20] text-white border-[#181B20]"
+                : "bg-white text-gray-700 border-gray-300 hover:border-[#FF6600] hover:text-[#FF6600]"
+            }`}
+          >
+            <Icon className={`w-4 h-4 ${tab === id ? "text-[#FF6600]" : ""}`} />
+            {label}
+          </button>
+        ))}
+      </div>
 
-            <button
-              onClick={() => { setEditingUser(null); setUserName(""); setUserEmail(""); setIsUserModalOpen(true); }}
-              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all shrink-0"
-            >
-              <Plus className="w-4 h-4" />
-              <span>Register New User</span>
-            </button>
-          </div>
-
-          <div className="overflow-x-auto border border-gray-200 rounded-xl">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#FAFBFD] border-b border-gray-200 text-gray-500 font-bold uppercase text-[10px] tracking-wider">
-                <tr>
-                  <th className="py-3 px-4">User</th>
-                  <th className="py-3 px-4">System Role</th>
-                  <th className="py-3 px-4">Stationed Facility & Boiler</th>
-                  <th className="py-3 px-4">Contact Phone</th>
-                  <th className="py-3 px-4">Status</th>
-                  <th className="py-3 px-4 text-right">Action</th>
+      {tab === "vendors" && (
+        <Panel
+          title={`Vendors (${vendors.length})`}
+          description="Fuel suppliers paid by cheque. Opening balance is what we owed them (CR) at the opening date."
+          action={
+            <Button variant="primary" onClick={openAddVendor} className="flex items-center gap-2 min-h-[44px]">
+              <Plus className="w-4 h-4" /> Add Vendor
+            </Button>
+          }
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-gray-200 text-left text-[11px] uppercase tracking-wider text-gray-400">
+                  <th className="py-2 pr-3 font-bold">Code</th>
+                  <th className="py-2 pr-3 font-bold">Vendor</th>
+                  <th className="py-2 pr-3 font-bold">Phone</th>
+                  <th className="py-2 pr-3 font-bold text-right">Usual Rate / Mond</th>
+                  <th className="py-2 pr-3 font-bold text-right">Opening (CR)</th>
+                  <th className="py-2 pr-3 font-bold text-right">Balance</th>
+                  <th className="py-2 pr-3 font-bold">Status</th>
+                  <th className="py-2 font-bold text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
-                {users.map((u) => {
-                  const isCurrentActive = activeUser?.id === u.id;
+              <tbody>
+                {vendors.map((v) => {
+                  const balance = DemoStore.vendorBalance(v.id);
                   return (
-                    <tr key={u.id} className={`hover:bg-gray-50/80 transition-colors ${isCurrentActive ? "bg-orange-50/40" : ""}`}>
-                      <td className="py-3 px-4">
-                        <div className="flex items-center gap-3">
-                          <img
-                            src={u.avatar}
-                            alt={u.name}
-                            className="w-8 h-8 rounded-full object-cover ring-2 ring-gray-200"
-                          />
-                          <div>
-                            <div className="font-extrabold text-gray-900 flex items-center gap-1.5">
-                              <span>{u.name}</span>
-                              {isCurrentActive && (
-                                <span className="text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-[#FF6600] text-white">
-                                  Current User
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-[10px] text-gray-500">{u.email}</div>
-                          </div>
-                        </div>
+                    <tr key={v.id} className={`border-b border-gray-100 ${v.status === "inactive" ? "opacity-50" : ""}`}>
+                      <td className="py-2.5 pr-3 font-mono text-xs">{v.code}</td>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-bold text-[var(--ink)]">{v.name}</div>
+                        <div className="text-xs text-[var(--ink-3)]">{v.city}</div>
                       </td>
-                      <td className="py-3 px-4">
-                        <span className="font-bold text-[11px] px-2.5 py-1 rounded-full bg-gray-100 text-gray-800 border border-gray-200">
+                      <td className="py-2.5 pr-3 tabular-nums text-[var(--ink-2)]">{v.phone || "—"}</td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">{fmtRs(v.usualRatePerMond)}</td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">
+                        {fmtRs(v.openingBalance)}
+                        <div className="text-[11px] text-[var(--ink-3)]">{fmtDate(v.openingDate)}</div>
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-bold tabular-nums">
+                        {fmtRs(Math.abs(balance))} {balance >= 0 ? "CR" : "DB"}
+                      </td>
+                      <td className="py-2.5 pr-3">{statusPill(v.status)}</td>
+                      <td className="py-2.5 text-right">
+                        <button onClick={() => openEditVendor(v)} className={editBtnCls} aria-label={`Edit ${v.name}`}>
+                          <Pencil className="w-3.5 h-3.5" /> Edit
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-gray-400 mt-3">
+            To retire a vendor, edit it and set status to Inactive — the ledger history stays intact.
+          </p>
+        </Panel>
+      )}
+
+      {tab === "sites" && (
+        <Panel
+          title={`Factory Sites & Steam Rates (${sites.length})`}
+          description="Opening balance is what the client owed us (DB) at the opening date. Steam rate is per ton."
+          action={
+            <Button variant="primary" onClick={openAddSite} className="flex items-center gap-2 min-h-[44px]">
+              <Plus className="w-4 h-4" /> Add Site
+            </Button>
+          }
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-gray-200 text-left text-[11px] uppercase tracking-wider text-gray-400">
+                  <th className="py-2 pr-3 font-bold">Code</th>
+                  <th className="py-2 pr-3 font-bold">Site / Client</th>
+                  <th className="py-2 pr-3 font-bold">Foreman</th>
+                  <th className="py-2 pr-3 font-bold text-right">Steam Rate / Ton</th>
+                  <th className="py-2 pr-3 font-bold text-right">Opening (DB)</th>
+                  <th className="py-2 pr-3 font-bold text-right">Client Balance</th>
+                  <th className="py-2 pr-3 font-bold">Status</th>
+                  <th className="py-2 font-bold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {sites.map((s) => {
+                  const balance = DemoStore.clientBalance(s.id);
+                  return (
+                    <tr key={s.id} className={`border-b border-gray-100 ${s.status === "inactive" ? "opacity-50" : ""}`}>
+                      <td className="py-2.5 pr-3 font-mono text-xs">{s.code}</td>
+                      <td className="py-2.5 pr-3">
+                        <div className="font-bold text-[var(--ink)]">{s.name}</div>
+                        <div className="text-xs text-[var(--ink-3)]">{s.clientName} · {s.city}</div>
+                      </td>
+                      <td className="py-2.5 pr-3 text-[var(--ink-2)]">
+                        {s.foremanName || "—"}
+                        {s.foremanPhone && <div className="text-xs text-[var(--ink-3)] tabular-nums">{s.foremanPhone}</div>}
+                      </td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">{fmtRs(s.steamRatePerTon)}</td>
+                      <td className="py-2.5 pr-3 text-right tabular-nums">
+                        {fmtRs(s.openingBalance)}
+                        <div className="text-[11px] text-[var(--ink-3)]">{fmtDate(s.openingDate)}</div>
+                      </td>
+                      <td className="py-2.5 pr-3 text-right font-bold tabular-nums">
+                        {fmtRs(Math.abs(balance))} {balance >= 0 ? "DB" : "CR"}
+                      </td>
+                      <td className="py-2.5 pr-3">{statusPill(s.status)}</td>
+                      <td className="py-2.5 text-right">
+                        <button onClick={() => openEditSite(s)} className={editBtnCls} aria-label={`Edit ${s.name}`}>
+                          <Pencil className="w-3.5 h-3.5" /> Edit
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-xs text-gray-400 mt-3">
+            To retire a site, edit it and set status to Inactive — the client ledger stays intact.
+          </p>
+        </Panel>
+      )}
+
+      {tab === "fuel" && (
+        <Panel title={`Fuel Items (${fuelItems.length})`} description="Fuel is bought and stocked by Monds, per item, per site warehouse.">
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-gray-200 text-left text-[11px] uppercase tracking-wider text-gray-400">
+                  <th className="py-2 pr-3 font-bold">Code</th>
+                  <th className="py-2 pr-3 font-bold">Item</th>
+                  <th className="py-2 font-bold text-right">Warehouse Stock (all sites)</th>
+                </tr>
+              </thead>
+              <tbody>
+                {fuelItems.map((item) => {
+                  const stock = warehouse
+                    .filter((w) => w.fuelItemId === item.id)
+                    .reduce((sum, w) => sum + w.balance, 0);
+                  return (
+                    <tr key={item.id} className="border-b border-gray-100">
+                      <td className="py-2.5 pr-3 font-mono text-xs">{item.code}</td>
+                      <td className="py-2.5 pr-3 font-bold text-[var(--ink)]">{item.name}</td>
+                      <td className="py-2.5 text-right tabular-nums">
+                        {stock.toLocaleString("en-PK", { maximumFractionDigits: 2 })} Monds
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <div className="flex flex-wrap items-end gap-3 mt-5 pt-5 border-t border-gray-100">
+            <div className="w-28">
+              <label className={labelCls} htmlFor="fuel-code">Code</label>
+              <input id="fuel-code" className={inputCls} value={fuelForm.code}
+                onChange={(e) => setFuelForm({ ...fuelForm, code: e.target.value })} placeholder="21" />
+            </div>
+            <div className="flex-1 min-w-[200px]">
+              <label className={labelCls} htmlFor="fuel-name">New Fuel Item</label>
+              <input id="fuel-name" className={inputCls} value={fuelForm.name}
+                onChange={(e) => setFuelForm({ ...fuelForm, name: e.target.value })} placeholder="e.g. Bagasse" />
+            </div>
+            <button onClick={addFuelItem}
+              className="flex items-center gap-2 px-5 min-h-[44px] rounded-full text-sm font-bold bg-[#FF6600] text-white hover:bg-[#e55c00]">
+              <Plus className="w-4 h-4" /> Add Item
+            </button>
+          </div>
+        </Panel>
+      )}
+
+      {tab === "accounts" && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {accounts.map((account) => {
+            const edit = accountEdits[account.id] ?? {
+              openingBalance: String(account.openingBalance),
+              openingDate: account.openingDate,
+            };
+            const balance = DemoStore.accountBalance(account.id);
+            return (
+              <Panel
+                key={account.id}
+                title={account.name}
+                description={`${account.kind === "bank" ? "Bank" : "Cash"} · Code ${account.code}${account.accountNo ? ` · ${account.accountNo}` : ""}`}
+              >
+                <div className="space-y-4">
+                  <div className="flex items-end justify-between rounded-2xl bg-[#181B20] text-white px-5 py-4">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Current balance</span>
+                    <span className="text-xl font-extrabold tabular-nums">
+                      {fmtRs(Math.abs(balance))} {balance >= 0 ? "DB" : "CR"}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className={labelCls} htmlFor={`acct-open-${account.id}`}>Opening Balance (Rs.)</label>
+                      <input id={`acct-open-${account.id}`} className={inputCls} type="number" inputMode="numeric"
+                        value={edit.openingBalance}
+                        onChange={(e) =>
+                          setAccountEdits((prev) => ({
+                            ...prev,
+                            [account.id]: { ...edit, openingBalance: e.target.value },
+                          }))
+                        } />
+                    </div>
+                    <div>
+                      <label className={labelCls} htmlFor={`acct-date-${account.id}`}>Opening Date</label>
+                      <input id={`acct-date-${account.id}`} className={inputCls} type="date"
+                        value={edit.openingDate}
+                        onChange={(e) =>
+                          setAccountEdits((prev) => ({
+                            ...prev,
+                            [account.id]: { ...edit, openingDate: e.target.value },
+                          }))
+                        } />
+                    </div>
+                  </div>
+                  <p className="text-xs text-gray-400">
+                    Opening was {fmtRs(account.openingBalance)} on {fmtDate(account.openingDate)}. Changing it
+                    re-derives the whole account ledger.
+                  </p>
+                  <div className="flex justify-end">
+                    <button onClick={() => saveAccount(account)}
+                      disabled={!accountEdits[account.id]}
+                      className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-[#FF6600] text-white hover:bg-[#e55c00] disabled:bg-gray-200 disabled:text-gray-400">
+                      Save Opening
+                    </button>
+                  </div>
+                </div>
+              </Panel>
+            );
+          })}
+        </div>
+      )}
+
+      {tab === "users" && (
+        <Panel
+          title={`Users & Roles (${users.length})`}
+          description="Admin sees everything including Maintenance. Foremen work from the field app at their own site."
+          action={
+            <Button variant="primary" onClick={openAddUser} className="flex items-center gap-2 min-h-[44px]">
+              <Plus className="w-4 h-4" /> Add User
+            </Button>
+          }
+        >
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm border-collapse">
+              <thead>
+                <tr className="border-b border-gray-200 text-left text-[11px] uppercase tracking-wider text-gray-400">
+                  <th className="py-2 pr-3 font-bold">User</th>
+                  <th className="py-2 pr-3 font-bold">Role</th>
+                  <th className="py-2 pr-3 font-bold">Site</th>
+                  <th className="py-2 pr-3 font-bold">Phone</th>
+                  <th className="py-2 font-bold text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {users.map((u) => {
+                  const site = u.siteId ? DemoStore.siteById(u.siteId) : null;
+                  return (
+                    <tr key={u.id} className="border-b border-gray-100">
+                      <td className="py-2.5 pr-3 font-bold text-[var(--ink)]">
+                        {u.name}
+                        {activeUser?.id === u.id && (
+                          <span className="ml-2 px-2 py-0.5 rounded-full text-[10px] font-bold bg-orange-100 text-[#FF6600]">
+                            Active user
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 pr-3">
+                        <span className={`inline-flex px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                          u.role === "Admin"
+                            ? "bg-[#181B20] text-white border-[#181B20]"
+                            : "bg-gray-100 text-gray-700 border-gray-200"
+                        }`}>
                           {u.role}
                         </span>
                       </td>
-                      <td className="py-3 px-4">
-                        <div className="font-medium text-gray-800">{u.assignedSite}</div>
-                        {u.assignedBoilerModel && (
-                          <div className="text-[10px] text-[#FF6600] font-semibold mt-0.5">
-                            Boiler: {u.assignedBoilerModel}
-                          </div>
-                        )}
-                      </td>
-                      <td className="py-3 px-4 text-gray-600 font-mono text-[11px]">
-                        {u.phone}
-                      </td>
-                      <td className="py-3 px-4">
-                        <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
-                          {u.status}
-                        </span>
-                      </td>
-                      <td className="py-3 px-4 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => openEditUser(u)}
-                            className="px-2.5 py-1 text-[11px] font-bold text-gray-700 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
-                          >
-                            Edit
+                      <td className="py-2.5 pr-3 text-[var(--ink-2)]">{site?.name ?? "—"}</td>
+                      <td className="py-2.5 pr-3 tabular-nums text-[var(--ink-2)]">{u.phone || "—"}</td>
+                      <td className="py-2.5 text-right">
+                        <div className="flex items-center justify-end gap-2">
+                          <button onClick={() => openEditUser(u)} className={editBtnCls} aria-label={`Edit ${u.name}`}>
+                            <Pencil className="w-3.5 h-3.5" /> Edit
                           </button>
-                          {!isCurrentActive ? (
-                            <>
-                              <button
-                                onClick={() => {
-                                  DemoStore.setActiveUser(u.id);
-                                  showSavedBadge(`Active session switched to ${u.name}`);
-                                }}
-                                className="px-2.5 py-1 text-[11px] font-bold text-[#FF6600] hover:bg-orange-50 rounded-lg transition-colors border border-orange-200"
-                              >
-                                Switch To
-                              </button>
-                              <DeleteButton
-                                iconOnly
-                                recordName={`user account — "${u.name} (${u.role})"`}
-                                onDelete={() => DemoStore.deleteUserAccount(u.id)}
-                              />
-                            </>
-                          ) : (
-                            <span className="text-[10px] font-bold text-gray-400">Active</span>
-                          )}
+                          <button
+                            onClick={() => deleteUser(u)}
+                            className={`flex items-center gap-1 px-3 min-h-[44px] rounded-full text-xs font-bold border ${
+                              confirmDeleteUserId === u.id
+                                ? "bg-red-600 border-red-600 text-white"
+                                : "bg-white border-gray-300 text-gray-700 hover:border-red-400 hover:text-red-600"
+                            }`}
+                            aria-label={`Delete ${u.name}`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            {confirmDeleteUserId === u.id ? "Confirm delete" : "Delete"}
+                          </button>
                         </div>
                       </td>
                     </tr>
@@ -556,726 +712,164 @@ export default function SettingsConsolePage() {
               </tbody>
             </table>
           </div>
-        </div>
+        </Panel>
       )}
 
-      {/* TAB 3: CUSTOMIZABLE ROLE PERMISSIONS MATRIX */}
-      {activeTab === "PERMISSIONS" && (
-        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {tab === "company" && (
+        <Panel title="Company" description="Shown on ledgers, reports and printouts.">
+          <div className="max-w-md space-y-4">
             <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
-                  Granular Permission Matrix
-                </h2>
-                <span className="text-xs px-2 py-0.5 bg-orange-100 text-[#FF6600] rounded-full font-bold">
-                  Live Customizable
-                </span>
-              </div>
-              <p className="text-xs text-gray-500 mt-0.5">
-                Toggle capabilities for each role across fleet boilers, steam records, inventory, procurement, vouchers, and payroll. Turning OFF a module&apos;s &quot;View&quot; toggle hides that module from that role&apos;s sidebar immediately (Super Admin always sees everything); the remaining toggles are the recorded policy for the team.
-              </p>
+              <label className={labelCls} htmlFor="company-name">Company Name</label>
+              <input id="company-name" className={inputCls}
+                value={companyName ?? settings.companyName}
+                onChange={(e) => setCompanyName(e.target.value)} />
             </div>
-
-            <button
-              onClick={() => {
-                const roleNames = Object.keys(permissions);
-                let granted = 0;
-                let total = 0;
-                for (const rp of Object.values(permissions)) {
-                  for (const mod of Object.values(rp)) {
-                    for (const v of Object.values(mod)) {
-                      total += 1;
-                      if (v) granted += 1;
-                    }
-                  }
-                }
-                showSavedBadge(`Active policy checked: ${roleNames.length} roles, ${granted} of ${total} capabilities granted. Module View toggles are enforced in every user's sidebar.`);
-              }}
-              className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition-all shrink-0"
-            >
-              <Check className="w-4 h-4 text-emerald-600" />
-              <span>Verify Active Policy</span>
+            <button onClick={saveCompany}
+              className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-[#FF6600] text-white hover:bg-[#e55c00]">
+              Save Company Name
             </button>
           </div>
-
-          <div className="overflow-x-auto border border-gray-200 rounded-xl">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#FAFBFD] border-b border-gray-200 text-gray-500 font-bold uppercase text-[10px] tracking-wider">
-                <tr>
-                  <th className="py-3 px-4 min-w-[200px]">System Module & Action</th>
-                  {rolesList.map((r) => (
-                    <th key={r} className="py-3 px-3 text-center min-w-[120px]">
-                      {r}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {/* Fleet Boilers */}
-                <tr className="bg-gray-50/50">
-                  <td colSpan={6} className="py-2 px-4 font-extrabold text-[11px] text-gray-800 uppercase tracking-wider">
-                    Boilers Fleet & Deployments
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">View Fleet & Telemetry</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.boilers?.view ?? true;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "boilers", "view", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Modify Status & Assign Staff</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.boilers?.manage ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "boilers", "manage", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-
-                {/* Steam Records */}
-                <tr className="bg-gray-50/50">
-                  <td colSpan={6} className="py-2 px-4 font-extrabold text-[11px] text-gray-800 uppercase tracking-wider">
-                    Steam Production & Photo Proofs
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">View Daily, Weekly, Monthly Steam Records</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.steam?.view ?? true;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "steam", "view", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Log Shift Steam Reading & Upload 2 Photos</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.steam?.log ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "steam", "log", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Supervisor Sign-off & Audit</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.steam?.approve ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "steam", "approve", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-
-                {/* Inventory & Stock */}
-                <tr className="bg-gray-50/50">
-                  <td colSpan={6} className="py-2 px-4 font-extrabold text-[11px] text-gray-800 uppercase tracking-wider">
-                    Warehouse Stock, Stock In / Out & Fuel Ending
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Perform Stock In & Stock Out Movements</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.inventory?.stockInOut ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "inventory", "stockInOut", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Add New Stock Items & Month-End Reconcile</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.inventory?.manageItems ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "inventory", "manageItems", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-
-                {/* Procurement & Vendors */}
-                <tr className="bg-gray-50/50">
-                  <td colSpan={6} className="py-2 px-4 font-extrabold text-[11px] text-gray-800 uppercase tracking-wider">
-                    Procurement & Vendor Directory
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Create Purchase Orders (Auto Stock Populate)</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.procurement?.createPO ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "procurement", "createPO", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Add & Manage Vendors (5+ Profile Fields)</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.procurement?.manageVendors ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "procurement", "manageVendors", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-
-                {/* Expenses, Vouchers & Salaries */}
-                <tr className="bg-gray-50/50">
-                  <td colSpan={6} className="py-2 px-4 font-extrabold text-[11px] text-gray-800 uppercase tracking-wider">
-                    Financials, Vouchers & Payroll
-                  </td>
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Issue Financial Vouchers & Approve Amounts</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.expenses?.manageVouchers ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "expenses", "manageVouchers", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-                <tr>
-                  <td className="py-2.5 px-4 text-gray-700 font-medium">Process Monthly Staff Wages & Payroll</td>
-                  {rolesList.map((r) => {
-                    const isChecked = permissions[r]?.salaries?.processPayroll ?? false;
-                    return (
-                      <td key={r} className="py-2.5 px-3 text-center">
-                        <input
-                          type="checkbox"
-                          checked={isChecked}
-                          onChange={() => handleTogglePermission(r, "salaries", "processPayroll", isChecked)}
-                          className="w-4 h-4 text-[#FF6600] rounded focus:ring-orange-500 cursor-pointer"
-                        />
-                      </td>
-                    );
-                  })}
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
+        </Panel>
       )}
 
-      {/* TAB: CLIENT RATES & TAX */}
-      {activeTab === "CLIENT_RATES" && (
-        <div className="space-y-4">
-          <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-3">
-            <h2 className="text-base sm:text-lg font-extrabold text-gray-900">Client Rates &amp; Tax</h2>
-            <p className="text-xs text-gray-500 max-w-3xl">
-              The steam tariff and tax agreed with each client. When you create an invoice, picking the client fills
-              these in automatically (you can still adjust them on that one bill).{" "}
-              <strong className="text-gray-700">Tax borne by client</strong> = the tax is added on top of the bill.{" "}
-              <strong className="text-gray-700">Tax borne by company</strong> = the tariff already includes the tax —
-              the client pays the plain subtotal and the tax portion is ours. Changes here never rewrite bills already issued.
-            </p>
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-gray-200 text-gray-500 uppercase tracking-wider text-[10px]">
-                    <th className="py-2.5 pr-3">Client</th>
-                    <th className="py-2.5 px-3">Steam tariff (Rs. / ton)</th>
-                    <th className="py-2.5 px-3">Tax %</th>
-                    <th className="py-2.5 px-3">Tax borne by</th>
-                    <th className="py-2.5 pl-3 text-right">Save</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {clientSettings.map((cs) => (
-                    <tr key={cs.clientName}>
-                      <td className="py-2.5 pr-3 font-bold text-gray-900">{cs.clientName}</td>
-                      <td className="py-2.5 px-3">
-                        <input
-                          type="number"
-                          step="50"
-                          min="0"
-                          value={cs.steamTariff}
-                          onChange={(e) =>
-                            setClientSettings((prev) =>
-                              prev.map((x) => (x.clientName === cs.clientName ? { ...x, steamTariff: parseFloat(e.target.value) || 0 } : x))
-                            )
-                          }
-                          className="w-32 px-2.5 py-1.5 border border-gray-200 rounded-lg focus:outline-none focus:border-[#FF6600]"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <input
-                          type="number"
-                          step="0.5"
-                          min="0"
-                          value={cs.taxPercent}
-                          onChange={(e) =>
-                            setClientSettings((prev) =>
-                              prev.map((x) => (x.clientName === cs.clientName ? { ...x, taxPercent: parseFloat(e.target.value) || 0 } : x))
-                            )
-                          }
-                          className="w-20 px-2.5 py-1.5 border border-gray-200 rounded-lg focus:outline-none focus:border-[#FF6600]"
-                        />
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <select
-                          value={cs.taxBearer}
-                          onChange={(e) =>
-                            setClientSettings((prev) =>
-                              prev.map((x) =>
-                                x.clientName === cs.clientName ? { ...x, taxBearer: e.target.value as "client" | "company" } : x
-                              )
-                            )
-                          }
-                          className="px-2.5 py-1.5 border border-gray-200 rounded-lg bg-white focus:outline-none focus:border-[#FF6600]"
-                        >
-                          <option value="client">Client (added on top)</option>
-                          <option value="company">Company (included)</option>
-                        </select>
-                      </td>
-                      <td className="py-2.5 pl-3 text-right">
-                        <button
-                          onClick={() => {
-                            DemoStore.updateClientSetting(cs);
-                            showSavedBadge(`Rates saved for ${cs.clientName}`);
-                          }}
-                          className="px-3.5 py-1.5 text-[11px] font-bold text-white bg-[#FF6600] hover:bg-[#e05a00] rounded-lg"
-                        >
-                          Save
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-            {clientSettings.length === 0 && (
-              <p className="text-xs text-gray-500">No client rate rows yet — they appear here for every client on the fleet.</p>
-            )}
-          </div>
-        </div>
+      {vendorModal && (
+        <Modal
+          title={editingVendor ? `Edit Vendor — ${editingVendor.name}` : "Add Vendor"}
+          onClose={() => setVendorModal(false)}
+          onSave={saveVendor}
+          saveLabel={editingVendor ? "Save Changes" : "Add Vendor"}
+        >
+          <Field label="Code" htmlFor="vendor-code">
+            <input id="vendor-code" className={inputCls} value={vendorForm.code}
+              onChange={(e) => setVendorForm({ ...vendorForm, code: e.target.value })} placeholder="50130" />
+          </Field>
+          <Field label="Phone" htmlFor="vendor-phone">
+            <input id="vendor-phone" className={inputCls} value={vendorForm.phone}
+              onChange={(e) => setVendorForm({ ...vendorForm, phone: e.target.value })} placeholder="03xx-xxxxxxx" />
+          </Field>
+          <Field label="Vendor Name" htmlFor="vendor-name" wide>
+            <input id="vendor-name" className={inputCls} value={vendorForm.name}
+              onChange={(e) => setVendorForm({ ...vendorForm, name: e.target.value })} placeholder="e.g. WAJID KHAN" />
+          </Field>
+          <Field label="City" htmlFor="vendor-city">
+            <input id="vendor-city" className={inputCls} value={vendorForm.city}
+              onChange={(e) => setVendorForm({ ...vendorForm, city: e.target.value })} placeholder="Faisalabad" />
+          </Field>
+          <Field label="Usual Rate (Rs. / Mond)" htmlFor="vendor-rate">
+            <input id="vendor-rate" className={inputCls} type="number" min="0" inputMode="numeric"
+              value={vendorForm.usualRatePerMond}
+              onChange={(e) => setVendorForm({ ...vendorForm, usualRatePerMond: e.target.value })} placeholder="650" />
+          </Field>
+          <Field label="Opening Balance CR (Rs.)" htmlFor="vendor-opening">
+            <input id="vendor-opening" className={inputCls} type="number" inputMode="numeric"
+              value={vendorForm.openingBalance}
+              onChange={(e) => setVendorForm({ ...vendorForm, openingBalance: e.target.value })} />
+          </Field>
+          <Field label="Opening Date" htmlFor="vendor-opening-date">
+            <input id="vendor-opening-date" className={inputCls} type="date" value={vendorForm.openingDate}
+              onChange={(e) => setVendorForm({ ...vendorForm, openingDate: e.target.value })} />
+          </Field>
+          <Field label="Status" htmlFor="vendor-status">
+            <select id="vendor-status" className={inputCls} value={vendorForm.status}
+              onChange={(e) => setVendorForm({ ...vendorForm, status: e.target.value as Vendor["status"] })}>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </Field>
+        </Modal>
       )}
 
-      {/* TAB 4: GENERAL & OPERATIONAL SETTINGS */}
-      {activeTab === "GENERAL" && (
-        <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm p-5 sm:p-6 space-y-6 max-w-3xl">
-          <div>
-            <h2 className="text-base sm:text-lg font-extrabold text-gray-900">
-              Operational Thresholds & Monetary Settings
-            </h2>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Set financial limits, default currency representation, and weighbridge tolerance limits.
-            </p>
-          </div>
-
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const tol = parseFloat(tolerancePct);
-              const sup = parseFloat(supervisorThreshold);
-              const auto = parseFloat(autoApproveLimit);
-              if (!Number.isFinite(tol) || tol < 0 || tol > 100 || !Number.isFinite(sup) || sup < 0 || !Number.isFinite(auto) || auto < 0) {
-                showSavedBadge("Not saved — check the values: tolerance must be 0–100% and limits can't be negative.");
-                return;
-              }
-              DemoStore.updateOperationalSettings({
-                currency: currency.trim() || "PKR (Rs.)",
-                tolerancePct: tol,
-                supervisorThreshold: sup,
-                autoApproveLimit: auto,
-              });
-              showSavedBadge("Operational parameters saved — they now apply across the shared demo for everyone.");
-            }}
-            className="space-y-4"
-          >
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Base Currency</label>
-                <input
-                  type="text"
-                  value={currency}
-                  onChange={(e) => setCurrency(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Weighbridge Shortfall Tolerance (%)
-                </label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={tolerancePct}
-                  onChange={(e) => setTolerancePct(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-                <p className="text-[10px] text-gray-400 mt-0.5">
-                  Truck deliveries exceeding this shortfall trigger dispute status when the delivery is confirmed (Deliveries page and Field app). This value is saved and shared.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Auto-Approve Running Expense Limit (PKR)
-                </label>
-                <input
-                  type="number"
-                  value={autoApproveLimit}
-                  onChange={(e) => setAutoApproveLimit(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Site Supervisor Float Disbursement Limit (PKR)
-                </label>
-                <input
-                  type="number"
-                  value={supervisorThreshold}
-                  onChange={(e) => setSupervisorThreshold(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-            </div>
-
-            <div className="flex justify-end pt-3">
-              <button
-                type="submit"
-                className="px-5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
-              >
-                Save Operational Controls
-              </button>
-            </div>
-          </form>
-        </div>
+      {siteModal && (
+        <Modal
+          title={editingSite ? `Edit Site — ${editingSite.name}` : "Add Site"}
+          onClose={() => setSiteModal(false)}
+          onSave={saveSite}
+          saveLabel={editingSite ? "Save Changes" : "Add Site"}
+        >
+          <Field label="Code" htmlFor="site-code">
+            <input id="site-code" className={inputCls} value={siteForm.code}
+              onChange={(e) => setSiteForm({ ...siteForm, code: e.target.value })} placeholder="27" />
+          </Field>
+          <Field label="City" htmlFor="site-city">
+            <input id="site-city" className={inputCls} value={siteForm.city}
+              onChange={(e) => setSiteForm({ ...siteForm, city: e.target.value })} placeholder="Faisalabad" />
+          </Field>
+          <Field label="Site Name" htmlFor="site-name" wide>
+            <input id="site-name" className={inputCls} value={siteForm.name}
+              onChange={(e) => setSiteForm({ ...siteForm, name: e.target.value })} placeholder="e.g. Hilal" />
+          </Field>
+          <Field label="Client Name" htmlFor="site-client" wide>
+            <input id="site-client" className={inputCls} value={siteForm.clientName}
+              onChange={(e) => setSiteForm({ ...siteForm, clientName: e.target.value })}
+              placeholder="e.g. Hilal Foods" />
+          </Field>
+          <Field label="Steam Rate (Rs. / Ton)" htmlFor="site-rate">
+            <input id="site-rate" className={inputCls} type="number" min="0" inputMode="numeric"
+              value={siteForm.steamRatePerTon}
+              onChange={(e) => setSiteForm({ ...siteForm, steamRatePerTon: e.target.value })} />
+          </Field>
+          <Field label="Status" htmlFor="site-status">
+            <select id="site-status" className={inputCls} value={siteForm.status}
+              onChange={(e) => setSiteForm({ ...siteForm, status: e.target.value as Site["status"] })}>
+              <option value="active">Active</option>
+              <option value="inactive">Inactive</option>
+            </select>
+          </Field>
+          <Field label="Foreman Name" htmlFor="site-foreman">
+            <input id="site-foreman" className={inputCls} value={siteForm.foremanName}
+              onChange={(e) => setSiteForm({ ...siteForm, foremanName: e.target.value })} />
+          </Field>
+          <Field label="Foreman Phone" htmlFor="site-foreman-phone">
+            <input id="site-foreman-phone" className={inputCls} value={siteForm.foremanPhone}
+              onChange={(e) => setSiteForm({ ...siteForm, foremanPhone: e.target.value })} placeholder="03xx-xxxxxxx" />
+          </Field>
+          <Field label="Opening Balance DB (Rs.)" htmlFor="site-opening">
+            <input id="site-opening" className={inputCls} type="number" inputMode="numeric"
+              value={siteForm.openingBalance}
+              onChange={(e) => setSiteForm({ ...siteForm, openingBalance: e.target.value })} />
+          </Field>
+          <Field label="Opening Date" htmlFor="site-opening-date">
+            <input id="site-opening-date" className={inputCls} type="date" value={siteForm.openingDate}
+              onChange={(e) => setSiteForm({ ...siteForm, openingDate: e.target.value })} />
+          </Field>
+        </Modal>
       )}
 
-      {/* MODAL: ADD STOCK CATEGORY */}
-      {isCatModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <h3 className="font-extrabold text-base text-gray-900">Add New Stock Category</h3>
-              <button
-                onClick={() => setIsCatModalOpen(false)}
-                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleAddCategory} className="space-y-4 mt-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Category Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Refractory Bricks & Castables"
-                  value={catName}
-                  onChange={(e) => setCatName(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Category Code</label>
-                <input
-                  type="text"
-                  placeholder="e.g. REFR-BRK"
-                  value={catCode}
-                  onChange={(e) => setCatCode(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl uppercase focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Description</label>
-                <textarea
-                  rows={2}
-                  placeholder="Describe items falling in this inventory category..."
-                  value={catDesc}
-                  onChange={(e) => setCatDesc(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsCatModalOpen(false)}
-                  className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
-                >
-                  Save Category
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: ADD STOCK UNIT */}
-      {isUnitModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <h3 className="font-extrabold text-base text-gray-900">Add Unit of Measure</h3>
-              <button
-                onClick={() => setIsUnitModalOpen(false)}
-                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleAddUnit} className="space-y-4 mt-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Unit Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Metric Tonnes"
-                  value={unitName}
-                  onChange={(e) => setUnitName(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Abbreviation (Symbol)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. MT or Tonnes"
-                  value={unitAbbr}
-                  onChange={(e) => setUnitAbbr(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Measurement Type</label>
-                <select
-                  value={unitType}
-                  onChange={(e) => setUnitType(e.target.value as DemoStockUnit["type"])}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                >
-                  <option value="Weight">Weight (Mass)</option>
-                  <option value="Volume">Volume (Liquid / Chemical)</option>
-                  <option value="Count">Count (Units, Pairs, Sets)</option>
-                  <option value="Length">Length (Piping / Cables)</option>
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsUnitModalOpen(false)}
-                  className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
-                >
-                  Create Unit
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* MODAL: REGISTER NEW USER ACCOUNT */}
-      {isUserModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-gray-100">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <h3 className="font-extrabold text-base text-gray-900">{editingUser ? `Edit User — ${editingUser.name}` : "Register User Account"}</h3>
-              <button
-                onClick={() => setIsUserModalOpen(false)}
-                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleAddUser} className="space-y-3.5 mt-4">
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Full Name</label>
-                <input
-                  type="text"
-                  placeholder="e.g. Asif Raza"
-                  value={userName}
-                  onChange={(e) => setUserName(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Email Address</label>
-                <input
-                  type="email"
-                  placeholder="e.g. asif.raza@stokerboilers.com"
-                  value={userEmail}
-                  onChange={(e) => setUserEmail(e.target.value)}
-                  required
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">User Role</label>
-                  <select
-                    value={userRole}
-                    onChange={(e) => setUserRole(e.target.value as DemoUserAccount["role"])}
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  >
-                    <option value="Super Admin">Super Admin</option>
-                    <option value="Plant Manager">Plant Manager</option>
-                    <option value="Site Supervisor">Site Supervisor</option>
-                    <option value="Boiler Foreman">Boiler Foreman</option>
-                    <option value="Accounts & Finance">Accounts & Finance</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Contact Phone</label>
-                  <input
-                    type="text"
-                    value={userPhone}
-                    onChange={(e) => setUserPhone(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Assigned Client Site</label>
-                <select
-                  value={userSite}
-                  onChange={(e) => setUserSite(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                >
-                  {/* Derived live from the fleet (+ sites already assigned to
-                      user accounts, e.g. Head Office) — a newly added site
-                      appears here with no code change. */}
-                  {DemoStore.getSiteOptions(users.map((u) => u.assignedSite)).map((s) => (
-                    <option key={s.siteName} value={s.siteName}>{s.siteName}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Assigned Facility Boiler</label>
-                <select
-                  value={userBoilerId}
-                  onChange={(e) => setUserBoilerId(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                >
-                  {boilers.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.code} - {b.model} ({b.siteName})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsUserModalOpen(false)}
-                  className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
-                >
-                  {editingUser ? "Save Changes" : "Register Account"}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {userModal && (
+        <Modal
+          title={editingUser ? `Edit User — ${editingUser.name}` : "Add User"}
+          onClose={() => setUserModal(false)}
+          onSave={saveUser}
+          saveLabel={editingUser ? "Save Changes" : "Add User"}
+        >
+          <Field label="Name" htmlFor="user-name" wide>
+            <input id="user-name" className={inputCls} value={userForm.name}
+              onChange={(e) => setUserForm({ ...userForm, name: e.target.value })} />
+          </Field>
+          <Field label="Role" htmlFor="user-role">
+            <select id="user-role" className={inputCls} value={userForm.role}
+              onChange={(e) => setUserForm({ ...userForm, role: e.target.value as Role })}>
+              {ROLES.map((r) => (
+                <option key={r} value={r}>{r}</option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Phone" htmlFor="user-phone">
+            <input id="user-phone" className={inputCls} value={userForm.phone}
+              onChange={(e) => setUserForm({ ...userForm, phone: e.target.value })} placeholder="03xx-xxxxxxx" />
+          </Field>
+          {userForm.role === "Foreman" && (
+            <Field label="Foreman Site" htmlFor="user-site" wide>
+              <select id="user-site" className={inputCls} value={userForm.siteId}
+                onChange={(e) => setUserForm({ ...userForm, siteId: e.target.value })}>
+                <option value="">Select site…</option>
+                {sites.map((s) => (
+                  <option key={s.id} value={s.id}>{s.name} — {s.clientName}</option>
+                ))}
+              </select>
+            </Field>
+          )}
+        </Modal>
       )}
     </div>
   );

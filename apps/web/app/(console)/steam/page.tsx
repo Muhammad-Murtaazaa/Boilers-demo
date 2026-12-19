@@ -1,942 +1,766 @@
 "use client";
 
-import { useState, useEffect } from "react";
+/**
+ * Steam Log — bio-steam sold to factory clients, by site / boiler / shift.
+ * Approved entries (SV voucher) debit the client ledger at tons × rate.
+ * Admin entries here are created pending and priced + approved in
+ * /approvals (rate prefilled from the site's steam rate there).
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Gauge,
-  Flame,
-  Plus,
   Search,
-  Calendar,
-  Camera,
-  Image as ImageIcon,
-  CheckCircle2,
-  TrendingUp,
-  Clock,
-  Building2,
-  Eye,
+  Printer,
+  Download,
+  Plus,
   X,
-  FileCheck,
-  ChevronRight,
-  Filter,
+  Clock,
+  CheckCircle2,
+  XCircle,
+  Flame,
+  Factory,
+  Sunrise,
+  Sunset,
+  MoonStar,
 } from "lucide-react";
-import { DemoStore, steamShiftShort, DemoSteamRecord, DemoBoiler, DemoUserAccount } from "../../demo-store";
-import DeleteButton from "../_components/DeleteButton";
+import { DemoStore } from "../../demo-store";
+import type { Boiler, Site, SteamEntry } from "../../demo-store";
 
-const METER_IMAGE_PRESETS = [
-  {
-    name: "Standard Flow Meter Dial (8.4 Bar)",
-    url: "https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=800&auto=format&fit=crop&q=80",
-  },
-  {
-    name: "Digital Vortex Flow Telemetry (10.5 Bar)",
-    url: "https://images.unsplash.com/photo-1581092335397-9583fe92d232?w=800&auto=format&fit=crop&q=80",
-  },
-  {
-    name: "High-Temp Pressure Manifold (12.0 Bar)",
-    url: "https://images.unsplash.com/photo-1618042164219-62c820f10723?w=800&auto=format&fit=crop&q=80",
-  },
-];
+type Shift = SteamEntry["shift"];
+const SHIFTS: Shift[] = ["Morning", "Evening", "Night"];
 
-const STEAM_IMAGE_PRESETS = [
-  {
-    name: "Superheated Steam Header Discharge",
-    url: "https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=800&auto=format&fit=crop&q=80",
-  },
-  {
-    name: "Main Steam Manifold & Safety Valve Line",
-    url: "https://images.unsplash.com/photo-1504307651254-35680f356dfd?w=800&auto=format&fit=crop&q=80",
-  },
-  {
-    name: "Boiler Fire Chamber & Stoker Flame Glass",
-    url: "https://images.unsplash.com/photo-1581092446327-9b52bd1570c2?w=800&auto=format&fit=crop&q=80",
-  },
-];
+const SHIFT_ICONS: Record<Shift, typeof Sunrise> = {
+  Morning: Sunrise,
+  Evening: Sunset,
+  Night: MoonStar,
+};
 
-export default function SteamProductionPage() {
-  const [steamRecords, setSteamRecords] = useState<DemoSteamRecord[]>([]);
-  const [boilers, setBoilers] = useState<DemoBoiler[]>([]);
-  const [activeUser, setActiveUser] = useState<DemoUserAccount | null>(null);
+const rs0 = (n: number): string =>
+  n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const rs2 = (n: number): string =>
+  n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const tons2 = (n: number): string =>
+  n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-  // Filters & Tabs
-  const [viewPeriod, setViewPeriod] = useState<"ALL" | "DAILY" | "WEEKLY" | "MONTHLY">("ALL");
-  const [boilerFilter, setBoilerFilter] = useState("All");
-  const [shiftFilter, setShiftFilter] = useState("All");
-  const [searchQuery, setSearchQuery] = useState("");
+const dmy = (iso: string): string => {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return y && m && d ? `${d}/${m}/${y}` : iso;
+};
 
-  // Modal: Log Steam Shift Reading
-  const [isLogModalOpen, setIsLogModalOpen] = useState(false);
-  const [selectedBoilerId, setSelectedBoilerId] = useState("");
-  const [shiftDate, setShiftDate] = useState(new Date().toISOString().slice(0, 10));
-  const [shiftName, setShiftName] = useState<DemoSteamRecord["shift"]>("Morning (06:00 - 14:00)");
-  const [readingInitial, setReadingInitial] = useState("14560.0");
-  const [readingFinal, setReadingFinal] = useState("14598.5");
-  const [steamPressure, setSteamPressure] = useState("8.5");
-  const [steamTemp, setSteamTemp] = useState("174.0");
-  const [fuelConsumed, setFuelConsumed] = useState("8.2");
-  const [meterPhoto, setMeterPhoto] = useState(METER_IMAGE_PRESETS[0]?.url || "");
-  const [steamPhoto, setSteamPhoto] = useState(STEAM_IMAGE_PRESETS[0]?.url || "");
-  const [supervisorName, setSupervisorName] = useState("Tariq Mahmood");
-  const [foremanName, setForemanName] = useState("Liam Harper");
-  const [shiftNotes, setShiftNotes] = useState("");
-  const [editingRecord, setEditingRecord] = useState<DemoSteamRecord | null>(null);
-  const [logError, setLogError] = useState("");
+const isoOf = (d: Date): string => {
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+};
+const todayIso = (): string => isoOf(new Date());
 
-  const openEditRecord = (rec: DemoSteamRecord) => {
-    setEditingRecord(rec);
-    setSelectedBoilerId(rec.boilerId);
-    setShiftDate(rec.date);
-    setShiftName(rec.shift);
-    setReadingInitial(String(rec.meterReadingInitial));
-    setReadingFinal(String(rec.meterReadingFinal));
-    setSteamPressure(String(rec.steamPressureBar));
-    setSteamTemp(String(rec.steamTemperatureC));
-    setFuelConsumed(String(rec.fuelConsumedTons));
-    setMeterPhoto(rec.meterPhotoUrl);
-    setSteamPhoto(rec.steamPhotoUrl);
-    setSupervisorName(rec.supervisorName);
-    setForemanName(rec.foremanName);
-    setShiftNotes(rec.notes ?? "");
-    setLogError("");
-    setIsLogModalOpen(true);
-  };
+function downloadCsv(filename: string, rows: string[][]): void {
+  const escape = (cell: string) => `"${cell.replace(/"/g, '""')}"`;
+  const text = rows.map((r) => r.map(escape).join(",")).join("\r\n");
+  const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  a.click();
+  URL.revokeObjectURL(url);
+}
 
-  // Lightbox Proof Modal
-  const [lightboxRecord, setLightboxRecord] = useState<DemoSteamRecord | null>(null);
+const inputCls =
+  "w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] bg-white min-h-[44px]";
+const labelCls = "block text-xs font-bold text-gray-700 mb-1";
+const filterCls =
+  "px-3 py-2 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] bg-white min-h-[44px]";
 
-  const refreshData = () => {
-    setSteamRecords(DemoStore.getSteamRecords());
-    const bList = DemoStore.getBoilers();
-    setBoilers(bList);
-    const u = DemoStore.getActiveUser();
-    setActiveUser(u);
-    if (bList.length > 0 && !selectedBoilerId) {
-      setSelectedBoilerId(bList[0]?.id || "");
-    }
-    if (u) {
-      if (u.role === "Boiler Foreman") setForemanName(u.name);
-      if (u.role === "Site Supervisor") setSupervisorName(u.name);
-    }
-  };
+interface SteamFormState {
+  date: string;
+  siteId: string;
+  boilerId: string;
+  shift: Shift;
+  tons: string;
+}
+
+function StatusBadge({ status }: { status: SteamEntry["status"] }) {
+  if (status === "approved") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide rounded-full bg-emerald-50 text-emerald-700">
+        <CheckCircle2 className="w-3 h-3" /> Approved
+      </span>
+    );
+  }
+  if (status === "pending") {
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide rounded-full bg-amber-50 text-amber-700">
+        <Clock className="w-3 h-3" /> Pending
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-black uppercase tracking-wide rounded-full bg-red-50 text-red-700">
+      <XCircle className="w-3 h-3" /> Rejected
+    </span>
+  );
+}
+
+export default function SteamPage() {
+  const [mounted, setMounted] = useState(false);
+  const [, setTick] = useState(0);
+
+  const [siteFilter, setSiteFilter] = useState("all");
+  const [shiftFilter, setShiftFilter] = useState<"all" | Shift>("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | SteamEntry["status"]>("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [search, setSearch] = useState("");
+  const [form, setForm] = useState<SteamFormState | null>(null);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    refreshData();
-    const unsub = DemoStore.subscribe(refreshData);
-    return () => unsub();
+    setMounted(true);
+    return DemoStore.subscribe(() => setTick((t) => t + 1));
   }, []);
 
-  // Net steam calculation
-  const calculatedSteam = Math.max(
-    0,
-    Number((parseFloat(readingFinal || "0") - parseFloat(readingInitial || "0")).toFixed(1))
-  );
+  const sites: Site[] = mounted ? DemoStore.getSites() : [];
+  const boilers: Boiler[] = mounted ? DemoStore.getBoilers() : [];
+  const entries: SteamEntry[] = mounted ? DemoStore.getSteamEntries() : [];
+  const pending = mounted ? DemoStore.pendingSteamEntries() : [];
+  const activeUser = mounted ? DemoStore.getActiveUser() : null;
 
-  const handleLogRecord = (e: React.FormEvent) => {
-    e.preventDefault();
-    const b = boilers.find((item) => item.id === selectedBoilerId) || boilers[0];
-    if (!b) return;
-
-    if (editingRecord) {
-      const updated = DemoStore.updateSteamRecord(editingRecord.id, {
-        date: shiftDate,
-        shift: shiftName,
-        boilerId: b.id,
-        boilerModel: b.model,
-        siteName: b.siteName,
-        meterReadingInitial: parseFloat(readingInitial) || 0,
-        meterReadingFinal: parseFloat(readingFinal) || 0,
-        steamGeneratedTons: calculatedSteam,
-        steamPressureBar: parseFloat(steamPressure) || 0,
-        steamTemperatureC: parseFloat(steamTemp) || 0,
-        fuelConsumedTons: parseFloat(fuelConsumed) || 0,
-        fuelType: b.fuelType,
-        meterPhotoUrl: meterPhoto,
-        steamPhotoUrl: steamPhoto,
-        supervisorName: supervisorName || "Site Supervisor",
-        foremanName: foremanName || "Boiler Foreman",
-        notes: shiftNotes,
-      });
-      if (!updated) {
-        setLogError("This record could not be saved — the final meter reading must be at or above the initial reading, and no value may be negative.");
-        return;
-      }
-      setEditingRecord(null);
-      setIsLogModalOpen(false);
-      setShiftNotes("");
-      return;
-    }
-
-    DemoStore.addSteamRecord({
-      date: shiftDate,
-      shift: shiftName,
-      boilerId: b.id,
-      boilerModel: b.model,
-      siteName: b.siteName,
-      meterReadingInitial: parseFloat(readingInitial) || 0,
-      meterReadingFinal: parseFloat(readingFinal) || 0,
-      steamGeneratedTons: calculatedSteam,
-      steamPressureBar: parseFloat(steamPressure) || 0,
-      steamTemperatureC: parseFloat(steamTemp) || 0,
-      fuelConsumedTons: parseFloat(fuelConsumed) || 0,
-      fuelType: b.fuelType,
-      meterPhotoUrl: meterPhoto,
-      steamPhotoUrl: steamPhoto,
-      supervisorName: supervisorName || "Site Supervisor",
-      foremanName: foremanName || "Boiler Foreman",
-      notes: shiftNotes || "Shift log logged via digital operations console.",
-    });
-
-    setIsLogModalOpen(false);
-    setShiftNotes("");
+  const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;
+  const boilerLabel = (id: string | null) => {
+    if (!id) return "—";
+    const boiler = boilers.find((b) => b.id === id);
+    return boiler ? `${boiler.code} · ${boiler.model}` : id;
   };
 
-  // Filter records
-  const filteredRecords = steamRecords.filter((rec) => {
-    const matchesBoiler = boilerFilter === "All" || rec.boilerId === boilerFilter;
-    const matchesShift = shiftFilter === "All" || steamShiftShort(rec.shift) === shiftFilter;
-    if (!matchesShift) return false;
-    const matchesSearch =
-      rec.recordNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      rec.siteName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      rec.boilerModel.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      rec.supervisorName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      rec.foremanName.toLowerCase().includes(searchQuery.toLowerCase());
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return entries
+      .filter((e) => siteFilter === "all" || e.siteId === siteFilter)
+      .filter((e) => shiftFilter === "all" || e.shift === shiftFilter)
+      .filter((e) => statusFilter === "all" || e.status === statusFilter)
+      .filter((e) => !from || e.date >= from)
+      .filter((e) => !to || e.date <= to)
+      .filter(
+        (e) =>
+          !q ||
+          e.entryNo.toLowerCase().includes(q) ||
+          e.enteredBy.toLowerCase().includes(q) ||
+          siteName(e.siteId).toLowerCase().includes(q) ||
+          (e.voucherNo ?? "").toLowerCase().includes(q)
+      )
+      .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
+  }, [entries, siteFilter, shiftFilter, statusFilter, from, to, search, sites]);
 
-    if (!matchesBoiler || !matchesSearch) return false;
+  const approvedShown = filtered.filter((e) => e.status === "approved");
+  const totalTons = approvedShown.reduce((s, e) => s + e.tons, 0);
+  const totalAmount = approvedShown.reduce((s, e) => s + (e.amount ?? 0), 0);
 
-    if (viewPeriod === "ALL") return true;
-    // Periods are anchored to the most recent log date in the data, so each
-    // tab covers a real, distinct window of the records on file.
-    const latestMs = Math.max(...steamRecords.map((r) => Date.parse(r.date) || 0));
-    const recMs = Date.parse(rec.date);
-    if (!Number.isFinite(recMs) || latestMs === 0) return false;
-    if (viewPeriod === "DAILY") return recMs === latestMs;
-    if (viewPeriod === "WEEKLY") return recMs > latestMs - 7 * 86400000 && recMs <= latestMs;
-    return recMs > latestMs - 30 * 86400000 && recMs <= latestMs; // MONTHLY
-  });
+  /** Totals by site × shift (approved, current filters). */
+  const siteShiftSummary = useMemo(() => {
+    const map = new Map<string, { siteId: string; shift: Shift; tons: number; amount: number; count: number }>();
+    for (const e of approvedShown) {
+      const key = `${e.siteId}|${e.shift}`;
+      const row = map.get(key) ?? { siteId: e.siteId, shift: e.shift, tons: 0, amount: 0, count: 0 };
+      row.tons += e.tons;
+      row.amount += e.amount ?? 0;
+      row.count += 1;
+      map.set(key, row);
+    }
+    return [...map.values()].sort(
+      (a, b) =>
+        siteName(a.siteId).localeCompare(siteName(b.siteId)) ||
+        SHIFTS.indexOf(a.shift) - SHIFTS.indexOf(b.shift)
+    );
+  }, [approvedShown, sites]);
 
-  // Aggregates
-  const totalSteamGenerated = filteredRecords.reduce((sum, r) => sum + r.steamGeneratedTons, 0);
-  const totalFuelConsumed = filteredRecords.reduce((sum, r) => sum + r.fuelConsumedTons, 0);
-  const avgPressure = filteredRecords.length
-    ? Number((filteredRecords.reduce((sum, r) => sum + r.steamPressureBar, 0) / filteredRecords.length).toFixed(1))
-    : 0;
-  const steamEfficiency = totalFuelConsumed > 0 ? Number((totalSteamGenerated / totalFuelConsumed).toFixed(2)) : null;
+  const shiftTotals = useMemo(
+    () =>
+      SHIFTS.map((shift) => {
+        const rows = approvedShown.filter((e) => e.shift === shift);
+        return {
+          shift,
+          tons: rows.reduce((s, e) => s + e.tons, 0),
+          amount: rows.reduce((s, e) => s + (e.amount ?? 0), 0),
+          count: rows.length,
+        };
+      }),
+    [approvedShown]
+  );
+
+  if (!mounted) {
+    return <div className="py-16 text-center text-sm text-gray-500">Loading steam log…</div>;
+  }
+
+  const openForm = () => {
+    const siteId = siteFilter !== "all" ? siteFilter : sites[0]?.id ?? "";
+    setFormError("");
+    setForm({
+      date: todayIso(),
+      siteId,
+      boilerId: boilers.find((b) => b.siteId === siteId)?.id ?? "",
+      shift: shiftFilter !== "all" ? shiftFilter : "Morning",
+      tons: "",
+    });
+  };
+
+  const formSite = form ? sites.find((s) => s.id === form.siteId) ?? null : null;
+  const formBoilers = form ? boilers.filter((b) => b.siteId === form.siteId) : [];
+
+  const submitForm = () => {
+    if (!form) return;
+    const tons = Number(form.tons);
+    if (!form.date) return setFormError("Please pick a date.");
+    if (!form.siteId) return setFormError("Please choose a site.");
+    if (!Number.isFinite(tons) || tons <= 0)
+      return setFormError("Enter steam quantity greater than zero (tons).");
+
+    const saved = DemoStore.addSteamEntry({
+      date: form.date,
+      siteId: form.siteId,
+      boilerId: form.boilerId || null,
+      shift: form.shift,
+      tons,
+      enteredBy: activeUser?.name ?? "Admin",
+      enteredVia: "admin",
+    });
+    if (!saved) return setFormError("Steam entry refused by the store — check the fields and retry.");
+    setForm(null);
+    setNotice(
+      `Steam entry ${saved.entryNo} saved as pending — ${tons2(saved.tons)} tons, ${saved.shift} shift at ${siteName(saved.siteId)}. Price and approve it in Approvals to post SV to the client ledger.`
+    );
+  };
+
+  const exportCsv = () => {
+    downloadCsv("steam-log.csv", [
+      ["Entry No", "Date", "Site", "Boiler", "Shift", "Tons", "Rate / Ton (Rs.)", "Amount (Rs.)", "Voucher", "Status", "Entered By", "Via"],
+      ...filtered.map((e) => [
+        e.entryNo,
+        dmy(e.date),
+        siteName(e.siteId),
+        boilerLabel(e.boilerId),
+        e.shift,
+        tons2(e.tons),
+        e.ratePerTon === null ? "" : rs2(e.ratePerTon),
+        e.amount === null ? "" : rs2(e.amount),
+        e.voucherNo ?? "",
+        e.status,
+        e.enteredBy,
+        e.enteredVia === "app" ? "Field App" : "Admin",
+      ]),
+      [],
+      ["", "", "", "", "Approved Total (shown)", tons2(totalTons), "", rs2(totalAmount), "", "", "", ""],
+    ]);
+  };
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-[#FF6600] uppercase tracking-wider">
-              Steam Production Logs
-            </span>
-            <span className="text-xs text-gray-500 font-medium">Daily · Weekly · Monthly Reports</span>
-          </div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-gray-900 mt-1">
-            Steam Generation & Meter Proofs
+          <h1 className="text-2xl font-black text-gray-900 flex items-center gap-2">
+            <Gauge className="w-6 h-6 text-[#FF6600]" /> Steam Log
           </h1>
-          <p className="text-xs sm:text-sm text-gray-500 mt-0.5">
-            Shift-by-shift steam delivery records with verifiable flow meter readings and boiler steam discharge photo captures.
+          <p className="text-sm text-gray-500 mt-1">
+            Bio-steam supplied to factory clients by shift. Approved entries post SV debit to the
+            client ledger.
           </p>
         </div>
-
-        <button
-          onClick={() => { setEditingRecord(null); setLogError(""); setIsLogModalOpen(true); }}
-          className="flex items-center gap-2 px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm hover:shadow transition-all shrink-0"
-        >
-          <Camera className="w-4 h-4" />
-          <span>Log Steam Reading & Photos</span>
-        </button>
-      </div>
-
-      {/* Top 4 KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Total Steam Delivered
-            </span>
-            <div className="p-2 rounded-xl bg-orange-50 text-[#FF6600]">
-              <Gauge className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <div className="text-2xl sm:text-3xl font-black text-gray-900 font-mono tracking-tight">
-              {totalSteamGenerated.toFixed(1)}{" "}
-              <span className="text-xs font-bold text-gray-500">Tonnes</span>
-            </div>
-            <div className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
-              <TrendingUp className="w-3 h-3" />
-              <span>Across {filteredRecords.length} shift log{filteredRecords.length === 1 ? "" : "s"} in this view</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Fuel Efficiency Ratio
-            </span>
-            <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
-              <Flame className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <div className="text-2xl sm:text-3xl font-black text-gray-900 font-mono tracking-tight">
-              {steamEfficiency !== null ? steamEfficiency : "—"}{" "}
-              <span className="text-xs font-bold text-gray-500">kg Steam / kg Fuel</span>
-            </div>
-            <div className="text-[11px] text-gray-500 mt-1">
-              Fuel Burned (shift logs): <span className="font-bold text-gray-900">{totalFuelConsumed.toFixed(1)}t</span>
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Avg Steam Pressure
-            </span>
-            <div className="p-2 rounded-xl bg-purple-50 text-purple-600">
-              <TrendingUp className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <div className="text-2xl sm:text-3xl font-black text-gray-900 font-mono tracking-tight">
-              {avgPressure}{" "}
-              <span className="text-xs font-bold text-gray-500">Bar (G)</span>
-            </div>
-            <div className="text-[11px] text-gray-500 mt-1">
-              Design Nominal: 8.0 - 12.0 Bar
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-white p-4 sm:p-5 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col justify-between">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Shift Records Verified
-            </span>
-            <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600">
-              <FileCheck className="w-4 h-4" />
-            </div>
-          </div>
-          <div className="mt-3">
-            <div className="text-2xl sm:text-3xl font-black text-gray-900 font-mono tracking-tight">
-              {filteredRecords.length}{" "}
-              <span className="text-xs font-bold text-gray-500">Logs</span>
-            </div>
-            <div className="text-[11px] text-emerald-600 font-semibold mt-1 flex items-center gap-1">
-              <CheckCircle2 className="w-3 h-3" />
-              <span>100% Dual-Photo Attached</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Control Bar: Period Filter + Boiler Select + Search */}
-      <div className="bg-white p-4 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col md:flex-row items-center justify-between gap-3">
-        {/* Period Selector Tabs */}
-        <div className="flex items-center bg-[#F3F4F7] p-1 rounded-xl border border-gray-200/80 w-full md:w-auto">
-          {(["ALL", "DAILY", "WEEKLY", "MONTHLY"] as const).map((tab) => (
-            <button
-              key={tab}
-              onClick={() => setViewPeriod(tab)}
-              className={`flex-1 md:flex-initial px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                viewPeriod === tab
-                  ? "bg-white text-gray-900 shadow-sm"
-                  : "text-gray-500 hover:text-gray-900"
-              }`}
-            >
-              {tab === "ALL" && "All Logs"}
-              {tab === "DAILY" && "Daily Shift View"}
-              {tab === "WEEKLY" && "Weekly Aggregation"}
-              {tab === "MONTHLY" && "Monthly Report"}
-            </button>
-          ))}
-        </div>
-
-        {/* Boiler & Search Filter */}
-        <div className="flex items-center gap-2.5 w-full md:w-auto">
-          <select
-            value={boilerFilter}
-            onChange={(e) => setBoilerFilter(e.target.value)}
-            className="px-3 py-2 text-xs font-medium border border-gray-200 rounded-xl bg-white text-gray-700 focus:outline-none focus:border-[#FF6600]"
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={openForm}
+            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-colors"
           >
-            <option value="All">All Boilers & Sites</option>
-            {boilers.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.code} - {b.model}
-              </option>
-            ))}
-          </select>
-
-          <select
-            value={shiftFilter}
-            onChange={(e) => setShiftFilter(e.target.value)}
-            className="px-3 py-2 text-xs font-medium border border-gray-200 rounded-xl bg-white text-gray-700 focus:outline-none focus:border-[#FF6600]"
-            aria-label="Filter by shift"
+            <Plus className="w-4 h-4" /> Add Steam Entry
+          </button>
+          <button
+            onClick={exportCsv}
+            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-gray-700 bg-white hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-xl transition-colors"
           >
-            <option value="All">All Shifts</option>
-            <option value="Morning">Morning Shift</option>
-            <option value="Evening">Evening Shift</option>
-            <option value="Night">Night Shift</option>
-          </select>
-
-          <div className="relative flex-1 md:w-56">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-            <input
-              type="text"
-              placeholder="Search records, supervisor..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-8 pr-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-            />
-          </div>
+            <Download className="w-4 h-4" /> CSV
+          </button>
+          <button
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-gray-700 bg-white hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-xl transition-colors"
+          >
+            <Printer className="w-4 h-4" /> Print / PDF
+          </button>
         </div>
       </div>
 
-      {/* Steam Records Table */}
-      <div className="bg-white rounded-2xl border border-gray-200/90 shadow-sm overflow-hidden">
-        <div className="px-5 py-4 border-b border-gray-100 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <h2 className="font-extrabold text-sm sm:text-base text-gray-900">
-              Shift Steam Production Ledger
-            </h2>
-            <span className="text-[11px] px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 font-bold">
-              {filteredRecords.length} shifts recorded
-            </span>
-          </div>
-
-          <div className="text-[11px] text-gray-500 font-medium">
-            Click any thumbnail to inspect both photos full-screen
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#FAFBFD] border-b border-gray-200 text-gray-500 font-bold uppercase text-[10px] tracking-wider">
-              <tr>
-                <th className="py-3 px-4">Shift & Log No</th>
-                <th className="py-3 px-4">Boiler Deployment & Site</th>
-                <th className="py-3 px-4 text-center">Meter Reading (Init &rarr; Final)</th>
-                <th className="py-3 px-4 text-center">Net Steam</th>
-                <th className="py-3 px-4 text-center">Pressure & Temp</th>
-                <th className="py-3 px-4 text-center">Fuel Burned</th>
-                <th className="py-3 px-4 text-center">Dual Photos (Meter + Steam)</th>
-                <th className="py-3 px-4">Stationed Crew</th>
-                <th className="py-3 px-4 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-gray-100">
-              {filteredRecords.length === 0 && (
-                <tr>
-                  <td colSpan={9} className="py-8 px-4 text-center text-sm text-gray-500">
-                    No steam logs in this view. Try a wider period tab or a different boiler filter — or log a shift reading above.
-                  </td>
-                </tr>
-              )}
-              {filteredRecords.map((rec) => (
-                <tr key={rec.id} className="hover:bg-gray-50/80 transition-colors">
-                  {/* Shift & Date */}
-                  <td className="py-3 px-4">
-                    <div className="font-mono font-bold text-gray-900">{rec.recordNumber}</div>
-                    <div className="text-[11px] text-gray-500 flex items-center gap-1 mt-0.5">
-                      <Calendar className="w-3 h-3 text-gray-400" />
-                      <span>{rec.date}</span>
-                    </div>
-                    <div className="text-[10px] font-semibold text-orange-600 mt-0.5">
-                      {rec.shift}
-                    </div>
-                  </td>
-
-                  {/* Boiler & Site */}
-                  <td className="py-3 px-4">
-                    <div className="font-bold text-gray-900">{rec.boilerModel}</div>
-                    <div className="text-[11px] text-gray-500 line-clamp-1">{rec.siteName}</div>
-                  </td>
-
-                  {/* Meter Reading Initial -> Final */}
-                  <td className="py-3 px-4 text-center">
-                    <div className="font-mono text-xs font-semibold text-gray-700">
-                      {rec.meterReadingInitial.toFixed(1)} &rarr; {rec.meterReadingFinal.toFixed(1)}
-                    </div>
-                    <div className="text-[10px] text-gray-400">cumulative units</div>
-                  </td>
-
-                  {/* Net Steam */}
-                  <td className="py-3 px-4 text-center">
-                    <span className="font-mono font-extrabold text-sm text-[#FF6600] px-2.5 py-0.5 rounded-lg bg-orange-50 border border-orange-200">
-                      {rec.steamGeneratedTons.toFixed(1)} Tonnes
-                    </span>
-                  </td>
-
-                  {/* Pressure & Temp */}
-                  <td className="py-3 px-4 text-center">
-                    <div className="font-mono font-bold text-gray-900">
-                      {rec.steamPressureBar} Bar
-                    </div>
-                    <div className="text-[10px] text-gray-500">{rec.steamTemperatureC}°C</div>
-                  </td>
-
-                  {/* Fuel Burned */}
-                  <td className="py-3 px-4 text-center">
-                    <div className="font-mono font-bold text-gray-800">
-                      {rec.fuelConsumedTons.toFixed(1)} Tonnes
-                    </div>
-                    <div className="text-[10px] text-gray-400 truncate max-w-[120px] mx-auto">
-                      {rec.fuelType}
-                    </div>
-                  </td>
-
-                  {/* Dual Photo Thumbnails */}
-                  <td className="py-3 px-4 text-center">
-                    <div className="flex items-center justify-center gap-2">
-                      {/* Photo 1: Meter Reading */}
-                      <button
-                        onClick={() => setLightboxRecord(rec)}
-                        title="Click to inspect Meter Reading Proof"
-                        className="group relative w-10 h-10 rounded-lg overflow-hidden border border-gray-200 ring-1 ring-black/5 hover:ring-orange-500 transition-all shrink-0"
-                      >
-                        <img
-                          src={rec.meterPhotoUrl}
-                          alt="Meter Reading"
-                          className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-200"
-                        />
-                        <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                          <Eye className="w-3.5 h-3.5 text-white" />
-                        </div>
-                        <span className="absolute bottom-0 right-0 bg-black/70 text-[8px] font-bold text-white px-1 rounded-tl">
-                          Meter
-                        </span>
-                      </button>
-
-                      {/* Photo 2: Steam Discharge / Sight Glass */}
-                      <button
-                        onClick={() => setLightboxRecord(rec)}
-                        title="Click to inspect Steam Output Proof"
-                        className="group relative w-10 h-10 rounded-lg overflow-hidden border border-gray-200 ring-1 ring-black/5 hover:ring-orange-500 transition-all shrink-0"
-                      >
-                        <img
-                          src={rec.steamPhotoUrl}
-                          alt="Steam Output"
-                          className="w-full h-full object-cover group-hover:scale-110 transition-transform duration-200"
-                        />
-                        <div className="absolute inset-0 bg-black/30 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                          <Eye className="w-3.5 h-3.5 text-white" />
-                        </div>
-                        <span className="absolute bottom-0 right-0 bg-orange-600/90 text-[8px] font-bold text-white px-1 rounded-tl">
-                          Steam
-                        </span>
-                      </button>
-                    </div>
-                  </td>
-
-                  {/* Stationed Crew */}
-                  <td className="py-3 px-4">
-                    <div className="text-[11px] font-semibold text-gray-900">
-                      Supv: <span className="text-gray-700">{rec.supervisorName}</span>
-                    </div>
-                    <div className="text-[10px] text-gray-500">
-                      Foreman: <span className="text-gray-600">{rec.foremanName}</span>
-                    </div>
-                  </td>
-
-                  {/* Action */}
-                  <td className="py-3 px-4 text-right">
-                    <div className="flex items-center justify-end gap-1">
-                      <button
-                        onClick={() => setLightboxRecord(rec)}
-                        className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
-                      >
-                        Inspect Proof
-                      </button>
-                      <button
-                        onClick={() => openEditRecord(rec)}
-                        className="px-2.5 py-1 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] rounded-lg transition-colors border border-gray-200"
-                      >
-                        Edit
-                      </button>
-                      <DeleteButton
-                        recordName={`steam record — "${rec.recordNumber}" (${rec.boilerModel}, ${rec.siteName}, ${rec.date})`}
-                        onDelete={() => DemoStore.deleteSteamRecord(rec.id)}
-                      />
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      {/* MODAL: LOG SHIFT STEAM READING & 2 PHOTOS */}
-      {isLogModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-sm animate-in fade-in duration-150 overflow-y-auto">
-          <div className="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border border-gray-100 my-8">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div>
-                <h3 className="font-extrabold text-base text-gray-900">
-                  {editingRecord ? `Edit Steam Record — ${editingRecord.recordNumber}` : "Log Shift Steam Record & Photo Proofs"}
-                </h3>
-                <p className="text-xs text-gray-500">
-                  Record digital flow telemetry and attach required photographic meter & steam proofs.
-                </p>
-              </div>
-              <button
-                onClick={() => setIsLogModalOpen(false)}
-                className="p-1 text-gray-400 hover:text-gray-600 rounded-lg"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleLogRecord} className="space-y-4 mt-4">
-              {/* Row 1: Boiler & Date & Shift */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Target Boiler</label>
-                  <select
-                    value={selectedBoilerId}
-                    onChange={(e) => setSelectedBoilerId(e.target.value)}
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  >
-                    {boilers.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.code} - {b.model}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Shift Date</label>
-                  <input
-                    type="date"
-                    value={shiftDate}
-                    onChange={(e) => setShiftDate(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Shift Rotation</label>
-                  <select
-                    value={shiftName}
-                    onChange={(e) => setShiftName(e.target.value as DemoSteamRecord["shift"])}
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  >
-                    <option value="Morning (06:00 - 14:00)">Morning (06:00 - 14:00)</option>
-                    <option value="Evening (14:00 - 22:00)">Evening (14:00 - 22:00)</option>
-                    <option value="Night (22:00 - 06:00)">Night (22:00 - 06:00)</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Row 2: Meter Readings */}
-              <div className="p-3.5 rounded-xl bg-orange-50/60 border border-orange-200/80 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-[#FF6600] uppercase tracking-wider">
-                    Steam Flow Meter Calculation
-                  </span>
-                  <span className="text-xs font-extrabold text-gray-900 font-mono">
-                    Net Output: {calculatedSteam} Tonnes
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      Initial Meter Reading
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={readingInitial}
-                      onChange={(e) => setReadingInitial(e.target.value)}
-                      required
-                      className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-gray-300 rounded-lg focus:outline-none focus:border-[#FF6600]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      Final Meter Reading
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={readingFinal}
-                      onChange={(e) => setReadingFinal(e.target.value)}
-                      required
-                      className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-gray-300 rounded-lg focus:outline-none focus:border-[#FF6600]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      Pressure (Bar G)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.1"
-                      value={steamPressure}
-                      onChange={(e) => setSteamPressure(e.target.value)}
-                      required
-                      className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-gray-300 rounded-lg focus:outline-none focus:border-[#FF6600]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-[11px] font-bold text-gray-700 mb-1">
-                      Temperature (°C)
-                    </label>
-                    <input
-                      type="number"
-                      step="0.5"
-                      value={steamTemp}
-                      onChange={(e) => setSteamTemp(e.target.value)}
-                      required
-                      className="w-full px-3 py-1.5 text-xs font-mono font-bold border border-gray-300 rounded-lg focus:outline-none focus:border-[#FF6600]"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Row 3: Fuel Consumed & Stationed Staff */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">
-                    Fuel Consumed (Tonnes)
-                  </label>
-                  <input
-                    type="number"
-                    step="0.1"
-                    value={fuelConsumed}
-                    onChange={(e) => setFuelConsumed(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-xs font-mono font-bold border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Site Supervisor</label>
-                  <input
-                    type="text"
-                    value={supervisorName}
-                    onChange={(e) => setSupervisorName(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Boiler Foreman</label>
-                  <input
-                    type="text"
-                    value={foremanName}
-                    onChange={(e) => setForemanName(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  />
-                </div>
-              </div>
-
-              {/* TWO MANDATORY PICTURES SELECTOR */}
-              <div className="space-y-3 pt-2">
-                <div className="text-xs font-extrabold text-gray-900 flex items-center gap-1.5">
-                  <Camera className="w-4 h-4 text-[#FF6600]" />
-                  <span>Attach 2 Photographic Proofs (Meter Reading & Steam Output)</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Photo 1: Meter Reading */}
-                  <div className="p-3 rounded-xl border border-gray-200 bg-[#FAFBFD] space-y-2">
-                    <label className="block text-xs font-bold text-gray-800">
-                      1. Flow Meter Reading Photo
-                    </label>
-                    <div className="h-28 rounded-lg overflow-hidden border border-gray-200 bg-black/5 relative">
-                      <img
-                        src={meterPhoto}
-                        alt="Meter Reading Proof"
-                        className="w-full h-full object-cover"
-                      />
-                      <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[9px] font-bold">
-                        Meter Verified
-                      </span>
-                    </div>
-                    <select
-                      value={meterPhoto}
-                      onChange={(e) => setMeterPhoto(e.target.value)}
-                      className="w-full px-2 py-1.5 text-[11px] border border-gray-200 rounded-lg bg-white"
-                    >
-                      {METER_IMAGE_PRESETS.map((p, idx) => (
-                        <option key={idx} value={p.url}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Photo 2: Steam Discharge / Sight Glass */}
-                  <div className="p-3 rounded-xl border border-gray-200 bg-[#FAFBFD] space-y-2">
-                    <label className="block text-xs font-bold text-gray-800">
-                      2. Boiler Steam Output / Flame Photo
-                    </label>
-                    <div className="h-28 rounded-lg overflow-hidden border border-gray-200 bg-black/5 relative">
-                      <img
-                        src={steamPhoto}
-                        alt="Steam Output Proof"
-                        className="w-full h-full object-cover"
-                      />
-                      <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-orange-600/90 text-white text-[9px] font-bold">
-                        Steam Active
-                      </span>
-                    </div>
-                    <select
-                      value={steamPhoto}
-                      onChange={(e) => setSteamPhoto(e.target.value)}
-                      className="w-full px-2 py-1.5 text-[11px] border border-gray-200 rounded-lg bg-white"
-                    >
-                      {STEAM_IMAGE_PRESETS.map((p, idx) => (
-                        <option key={idx} value={p.url}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Shift Notes & Operating Remarks
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Load stable at 8.4 Bar. Continuous blowdown at 2 turns nominal."
-                  value={shiftNotes}
-                  onChange={(e) => setShiftNotes(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              {logError && <p className="text-xs font-semibold text-red-600">{logError}</p>}
-              <div className="flex justify-end gap-2 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setIsLogModalOpen(false)}
-                  className="px-4 py-2 text-xs font-bold text-gray-600 hover:bg-gray-100 rounded-xl transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl shadow-sm transition-all"
-                >
-                  {editingRecord ? "Save Changes" : "Confirm & Submit Shift Record"}
-                </button>
-              </div>
-            </form>
-          </div>
+      {notice && (
+        <div className="no-print flex items-center gap-2 px-4 py-3 text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl">
+          <CheckCircle2 className="w-4 h-4 shrink-0" /> {notice}
+          <button
+            onClick={() => setNotice("")}
+            className="ml-auto p-1 text-emerald-600 hover:text-emerald-800"
+            aria-label="Dismiss"
+          >
+            <X className="w-4 h-4" />
+          </button>
         </div>
       )}
 
-      {/* FULL-SCREEN DUAL-PHOTO LIGHTBOX INSPECTION MODAL */}
-      {lightboxRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-200">
-          <div className="bg-[#181B20] text-white rounded-2xl max-w-4xl w-full p-6 shadow-2xl border border-gray-800 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-800">
-              <div className="flex items-center gap-3">
-                <div className="p-2 rounded-xl bg-orange-500/20 text-[#FF6600]">
-                  <Gauge className="w-5 h-5" />
-                </div>
-                <div>
-                  <div className="font-extrabold text-base flex items-center gap-2">
-                    <span>{lightboxRecord.recordNumber}</span>
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 font-bold border border-emerald-500/30">
-                      Verified Dual Proof
-                    </span>
-                  </div>
-                  <div className="text-xs text-gray-400">
-                    {lightboxRecord.boilerModel} · {lightboxRecord.siteName} ({lightboxRecord.date} - {lightboxRecord.shift})
-                  </div>
-                </div>
-              </div>
+      {pending.length > 0 && (
+        <Link
+          href="/approvals"
+          className="no-print flex items-center gap-2 px-4 py-3 text-sm font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl hover:bg-amber-100 transition-colors"
+        >
+          <Clock className="w-4 h-4 shrink-0" />
+          {pending.length} steam entr{pending.length === 1 ? "y" : "ies"} pending approval (
+          {tons2(pending.reduce((s, e) => s + e.tons, 0))} tons) — price and approve in Approvals →
+        </Link>
+      )}
 
+      {/* KPI tiles */}
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+        <div className="bg-white rounded-2xl border border-gray-200 card-shadow p-4">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">
+            <Flame className="w-4 h-4 text-[#FF6600]" /> Steam Supplied
+          </p>
+          <p className="text-xl font-black text-gray-900 font-mono tracking-tight mt-1.5">
+            {tons2(totalTons)} t
+          </p>
+          <p className="text-[11px] text-gray-400 mt-0.5">{approvedShown.length} approved entries shown</p>
+        </div>
+        <div className="bg-[#FFF4ED] rounded-2xl border border-[#FF6600] card-shadow p-4">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-[#E65C00]">
+            <Gauge className="w-4 h-4" /> Sale Value
+          </p>
+          <p className="text-xl font-black text-gray-900 font-mono tracking-tight mt-1.5">
+            Rs. {rs0(totalAmount)}
+          </p>
+          <p className="text-[11px] text-gray-500 mt-0.5">
+            avg Rs. {totalTons > 0 ? rs0(totalAmount / totalTons) : "0"} / ton
+          </p>
+        </div>
+        {shiftTotals.map(({ shift, tons, amount, count }) => {
+          const Icon = SHIFT_ICONS[shift];
+          const active = shiftFilter === shift;
+          return (
+            <button
+              key={shift}
+              onClick={() => setShiftFilter(active ? "all" : shift)}
+              className={`text-left rounded-2xl border card-shadow p-4 transition-colors ${
+                active
+                  ? "bg-[#181B20] border-[#181B20] text-white"
+                  : "bg-white border-gray-200 hover:border-[#FF6600]"
+              }`}
+            >
+              <p
+                className={`flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider ${
+                  active ? "text-gray-300" : "text-gray-400"
+                }`}
+              >
+                <Icon className="w-4 h-4 text-[#FF6600]" /> {shift}
+              </p>
+              <p className="text-xl font-black font-mono tracking-tight mt-1.5">{tons2(tons)} t</p>
+              <p className={`text-[11px] mt-0.5 ${active ? "text-gray-400" : "text-gray-400"}`}>
+                Rs. {rs0(amount)} · {count} entries
+              </p>
+            </button>
+          );
+        })}
+        <div className="bg-white rounded-2xl border border-gray-200 card-shadow p-4">
+          <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">
+            <Clock className="w-4 h-4 text-[#FF6600]" /> Pending
+          </p>
+          <p className="text-xl font-black text-gray-900 font-mono tracking-tight mt-1.5">
+            {pending.length}
+          </p>
+          <p className="text-[11px] text-gray-400 mt-0.5">
+            {tons2(pending.reduce((s, e) => s + e.tons, 0))} tons awaiting approval
+          </p>
+        </div>
+      </div>
+
+      {/* Filters */}
+      <div className="no-print bg-white rounded-2xl border border-gray-200 card-shadow p-4 flex flex-wrap items-end gap-3">
+        <div>
+          <label className={labelCls} htmlFor="steam-site">Site</label>
+          <select id="steam-site" value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={filterCls}>
+            <option value="all">All Sites</option>
+            {sites.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className={labelCls} htmlFor="steam-shift">Shift</label>
+          <select
+            id="steam-shift"
+            value={shiftFilter}
+            onChange={(e) => setShiftFilter(e.target.value as "all" | Shift)}
+            className={filterCls}
+          >
+            <option value="all">All Shifts</option>
+            {SHIFTS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className={labelCls} htmlFor="steam-status">Status</label>
+          <select
+            id="steam-status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value as "all" | SteamEntry["status"])}
+            className={filterCls}
+          >
+            <option value="all">All Statuses</option>
+            <option value="approved">Approved</option>
+            <option value="pending">Pending</option>
+            <option value="rejected">Rejected</option>
+          </select>
+        </div>
+        <div>
+          <label className={labelCls} htmlFor="steam-from">From</label>
+          <input
+            id="steam-from"
+            type="date"
+            value={from}
+            max={to || undefined}
+            onChange={(e) => setFrom(e.target.value)}
+            className={filterCls}
+          />
+        </div>
+        <div>
+          <label className={labelCls} htmlFor="steam-to">To</label>
+          <input
+            id="steam-to"
+            type="date"
+            value={to}
+            min={from || undefined}
+            onChange={(e) => setTo(e.target.value)}
+            className={filterCls}
+          />
+        </div>
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search entry no, voucher, site, entered by…"
+            className="w-full pl-9 pr-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] min-h-[44px]"
+          />
+        </div>
+      </div>
+
+      <div className="grid xl:grid-cols-[1fr_380px] gap-5 items-start">
+        {/* Steam log table */}
+        <div className="print-area bg-white rounded-2xl border border-gray-200 card-shadow overflow-hidden min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-gray-100">
+            <h2 className="text-base font-black text-gray-900 flex items-center gap-2">
+              <Factory className="w-5 h-5 text-[#FF6600]" /> Steam Entries
+            </h2>
+            <span className="text-xs text-gray-500">
+              {filtered.length} shown · approved{" "}
+              <span className="font-mono font-bold text-gray-900">
+                {tons2(totalTons)} t / Rs. {rs0(totalAmount)}
+              </span>
+            </span>
+          </div>
+          <div className="overflow-x-auto max-h-[680px] overflow-y-auto">
+            <table className="w-full text-left text-xs min-w-[920px]">
+              <thead className="sticky top-0 bg-gray-50 z-10">
+                <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
+                  <th className="py-3 px-4 font-bold whitespace-nowrap">Date</th>
+                  <th className="py-3 px-4 font-bold">Site</th>
+                  <th className="py-3 px-4 font-bold">Boiler</th>
+                  <th className="py-3 px-4 font-bold">Shift</th>
+                  <th className="py-3 px-4 font-bold text-right">Tons</th>
+                  <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Rate / Ton</th>
+                  <th className="py-3 px-4 font-bold text-right">Amount</th>
+                  <th className="py-3 px-4 font-bold">Voucher</th>
+                  <th className="py-3 px-4 font-bold">Status</th>
+                  <th className="py-3 px-4 font-bold">Entered By</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {filtered.map((e, idx) => {
+                  const Icon = SHIFT_ICONS[e.shift];
+                  return (
+                    <tr
+                      key={e.id}
+                      className={`${idx % 2 === 1 ? "bg-gray-50/60" : ""} ${e.status === "rejected" ? "opacity-60" : ""}`}
+                    >
+                      <td className="py-2.5 px-4 whitespace-nowrap font-mono text-gray-700">
+                        {dmy(e.date)}
+                        <span className="block text-[10px] text-gray-400">{e.entryNo}</span>
+                      </td>
+                      <td className="py-2.5 px-4 font-semibold text-gray-900">{siteName(e.siteId)}</td>
+                      <td className="py-2.5 px-4 text-gray-700">{boilerLabel(e.boilerId)}</td>
+                      <td className="py-2.5 px-4">
+                        <span className="inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-bold rounded-full bg-gray-100 text-gray-700">
+                          <Icon className="w-3.5 h-3.5 text-[#FF6600]" /> {e.shift}
+                        </span>
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold text-gray-900">
+                        {tons2(e.tons)}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono text-gray-700">
+                        {e.ratePerTon === null ? "—" : `Rs. ${rs0(e.ratePerTon)}`}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono font-bold text-gray-900 whitespace-nowrap">
+                        {e.amount === null ? "—" : `Rs. ${rs0(e.amount)}`}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono font-bold text-gray-700 whitespace-nowrap">
+                        {e.voucherNo ?? "—"}
+                      </td>
+                      <td className="py-2.5 px-4">
+                        <StatusBadge status={e.status} />
+                        {e.status === "rejected" && e.rejectionReason && (
+                          <span className="block text-[11px] text-red-600 mt-1 max-w-[160px] truncate" title={e.rejectionReason}>
+                            {e.rejectionReason}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-4 text-gray-700 whitespace-nowrap">
+                        {e.enteredBy}
+                        <span className="block text-[10px] text-gray-400">
+                          {e.enteredVia === "app" ? "Field App" : "Admin"}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+                {filtered.length === 0 && (
+                  <tr>
+                    <td colSpan={10} className="py-10 text-center text-sm text-gray-500">
+                      No steam entries match these filters.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              {filtered.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-gray-900 bg-gray-50 font-black text-gray-900">
+                    <td className="py-3 px-4" colSpan={4}>
+                      Approved Total (shown)
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono">{tons2(totalTons)}</td>
+                    <td className="py-3 px-4" />
+                    <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
+                      Rs. {rs0(totalAmount)}
+                    </td>
+                    <td className="py-3 px-4" colSpan={3} />
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+        </div>
+
+        {/* Totals by site + shift */}
+        <div className="print-area bg-white rounded-2xl border border-gray-200 card-shadow overflow-hidden">
+          <div className="px-5 py-4 border-b border-gray-100">
+            <h2 className="text-base font-black text-gray-900">Totals by Site + Shift</h2>
+            <p className="text-xs text-gray-500 mt-0.5">Approved entries under current filters.</p>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-gray-50">
+                <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
+                  <th className="py-3 px-4 font-bold">Site</th>
+                  <th className="py-3 px-4 font-bold">Shift</th>
+                  <th className="py-3 px-4 font-bold text-right">Tons</th>
+                  <th className="py-3 px-4 font-bold text-right">Amount</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-100">
+                {siteShiftSummary.map((row) => (
+                  <tr key={`${row.siteId}-${row.shift}`}>
+                    <td className="py-2.5 px-4 font-semibold text-gray-900">
+                      {siteName(row.siteId)}
+                      <span className="block text-[10px] font-normal text-gray-400">
+                        {row.count} entr{row.count === 1 ? "y" : "ies"}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 text-gray-700">{row.shift}</td>
+                    <td className="py-2.5 px-4 text-right font-mono font-bold text-gray-900">
+                      {tons2(row.tons)}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono text-gray-700 whitespace-nowrap">
+                      Rs. {rs0(row.amount)}
+                    </td>
+                  </tr>
+                ))}
+                {siteShiftSummary.length === 0 && (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-sm text-gray-500">
+                      No approved steam in this view.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+              {siteShiftSummary.length > 0 && (
+                <tfoot>
+                  <tr className="border-t-2 border-gray-900 bg-gray-50 font-black text-gray-900">
+                    <td className="py-3 px-4" colSpan={2}>
+                      Grand Total
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono">{tons2(totalTons)}</td>
+                    <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
+                      Rs. {rs0(totalAmount)}
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
+            </table>
+          </div>
+          <div className="px-5 py-4 border-t border-gray-100 space-y-1.5">
+            {sites.map((s) => (
+              <p key={s.id} className="flex items-center justify-between text-xs text-gray-500">
+                <span className="font-semibold text-gray-700">{s.name}</span>
+                <span className="font-mono">Rs. {rs0(s.steamRatePerTon)} / ton</span>
+              </p>
+            ))}
+            <p className="text-[11px] text-gray-400 pt-1">Site steam rates prefill at approval.</p>
+          </div>
+        </div>
+      </div>
+
+      <p className="no-print text-xs text-gray-500">
+        Pending steam does not debit the client ledger until priced and approved in{" "}
+        <Link href="/approvals" className="font-bold text-[#FF6600] hover:underline">
+          Approvals
+        </Link>
+        . Foremen log shift steam from the field app.
+      </p>
+
+      {/* Add steam modal */}
+      {form && (
+        <div className="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-overlay max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+              <div>
+                <h3 className="text-base font-black text-gray-900">Add Steam Entry</h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  Created pending — rate
+                  {formSite ? ` (site rate Rs. ${rs0(formSite.steamRatePerTon)} / ton)` : ""} is
+                  confirmed at approval.
+                </p>
+              </div>
               <button
-                onClick={() => setLightboxRecord(null)}
-                className="p-1.5 text-gray-400 hover:text-white hover:bg-white/10 rounded-xl transition-colors"
+                onClick={() => setForm(null)}
+                className="p-2 text-gray-400 hover:text-gray-700 rounded-lg"
+                aria-label="Close"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            {/* Side-by-Side Dual Photo Display */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {/* Photo 1: Meter Reading */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-gray-300">Proof #1: Flow Meter Reading Dial</span>
-                  <span className="font-mono text-[11px] text-[#FF6600] font-bold">
-                    {lightboxRecord.steamGeneratedTons}t Produced
-                  </span>
-                </div>
-                <div className="h-64 sm:h-80 rounded-xl overflow-hidden border border-gray-700 bg-black relative">
-                  <img
-                    src={lightboxRecord.meterPhotoUrl}
-                    alt="Meter Proof"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute bottom-2 left-2 right-2 p-2 rounded-lg bg-black/75 backdrop-blur-sm text-[11px] font-mono flex items-center justify-between">
-                    <span>Meter: {lightboxRecord.meterReadingInitial} &rarr; {lightboxRecord.meterReadingFinal}</span>
-                    <span className="text-emerald-400 font-bold">{lightboxRecord.steamPressureBar} Bar</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Photo 2: Steam Discharge / Sight Glass */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <span className="font-bold text-gray-300">Proof #2: Steam Output & Chamber</span>
-                  <span className="font-mono text-[11px] text-orange-400 font-bold">
-                    {lightboxRecord.steamTemperatureC}°C Header
-                  </span>
-                </div>
-                <div className="h-64 sm:h-80 rounded-xl overflow-hidden border border-gray-700 bg-black relative">
-                  <img
-                    src={lightboxRecord.steamPhotoUrl}
-                    alt="Steam Proof"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute bottom-2 left-2 right-2 p-2 rounded-lg bg-black/75 backdrop-blur-sm text-[11px] font-mono flex items-center justify-between">
-                    <span>Fuel: {lightboxRecord.fuelConsumedTons}t</span>
-                    <span className="text-orange-400 font-bold">{lightboxRecord.fuelType}</span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Verification Sign-offs & Notes */}
-            <div className="pt-3 border-t border-gray-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-gray-400">
-              <div className="space-y-0.5">
+            <div className="px-5 py-4 space-y-3">
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  Signed by Supervisor: <span className="font-bold text-white">{lightboxRecord.supervisorName}</span> | Foreman: <span className="font-bold text-white">{lightboxRecord.foremanName}</span>
+                  <label className={labelCls} htmlFor="steamf-date">Date *</label>
+                  <input
+                    id="steamf-date"
+                    type="date"
+                    value={form.date}
+                    onChange={(e) => setForm({ ...form, date: e.target.value })}
+                    className={inputCls}
+                  />
                 </div>
-                {lightboxRecord.notes && (
-                  <div className="italic text-gray-500">
-                    &ldquo;{lightboxRecord.notes}&rdquo;
-                  </div>
+                <div>
+                  <label className={labelCls} htmlFor="steamf-shift">Shift *</label>
+                  <select
+                    id="steamf-shift"
+                    value={form.shift}
+                    onChange={(e) => setForm({ ...form, shift: e.target.value as Shift })}
+                    className={inputCls}
+                  >
+                    {SHIFTS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="steamf-site">Site *</label>
+                <select
+                  id="steamf-site"
+                  value={form.siteId}
+                  onChange={(e) => {
+                    const siteId = e.target.value;
+                    setForm({
+                      ...form,
+                      siteId,
+                      boilerId: boilers.find((b) => b.siteId === siteId)?.id ?? "",
+                    });
+                  }}
+                  className={inputCls}
+                >
+                  {sites.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.city}) — Rs. {rs0(s.steamRatePerTon)} / ton
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="steamf-boiler">Boiler</label>
+                <select
+                  id="steamf-boiler"
+                  value={form.boilerId}
+                  onChange={(e) => setForm({ ...form, boilerId: e.target.value })}
+                  className={inputCls}
+                >
+                  <option value="">Not specified</option>
+                  {formBoilers.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.code} · {b.model} · {b.capacityTph} TPH ({b.status})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="steamf-tons">Steam Quantity (Tons) *</label>
+                <input
+                  id="steamf-tons"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={form.tons}
+                  onChange={(e) => setForm({ ...form, tons: e.target.value })}
+                  placeholder="e.g. 145.50"
+                  className={inputCls}
+                />
+                {formSite && Number(form.tons) > 0 && (
+                  <p className="text-xs text-gray-500 mt-1.5">
+                    Estimated value at site rate:{" "}
+                    <span className="font-mono font-bold text-gray-900">
+                      Rs. {rs0(Number(form.tons) * formSite.steamRatePerTon)}
+                    </span>
+                  </p>
                 )}
               </div>
-
+              {formError && (
+                <p className="px-3 py-2.5 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                  {formError}
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2 px-5 py-4 border-t border-gray-100">
               <button
-                onClick={() => setLightboxRecord(null)}
-                className="px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-all self-end sm:self-center"
+                onClick={() => setForm(null)}
+                className="flex-1 min-h-[44px] text-sm font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition-colors"
               >
-                Close Inspection
+                Cancel
+              </button>
+              <button
+                onClick={submitForm}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] text-sm font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-colors"
+              >
+                <Plus className="w-4 h-4" /> Save (Pending)
               </button>
             </div>
           </div>

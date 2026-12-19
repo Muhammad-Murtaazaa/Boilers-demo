@@ -1,119 +1,119 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
-import { Building2, Gauge, MapPin, Phone, Plus, Search } from "lucide-react";
-import { DemoStore } from "../../demo-store";
-import AddSiteModal from "../_components/AddSiteModal";
+import { useEffect, useState } from "react";
+import { Building2, Gauge, MapPin, Pencil, Phone, Plus, Search, X } from "lucide-react";
+import { DemoStore, type Site } from "../../demo-store";
 
-// Client Facility Sites — DERIVED from the shared fleet: one card per
-// distinct boiler siteName, with real boiler/staff counts. Previously this
-// page rendered a hard-coded list of 6 sites (two real sites were missing)
-// with counts propped up by `|| 1` / `|| 3` fallbacks that invented
-// boilers and staff, and it never subscribed, so even those counts froze.
-interface DerivedSite {
+// Factory sites (client model): each card is one client factory where our
+// boilers run — foreman, steam rate, client balance (DB), warehouse fuel
+// stock and staff count, all derived live from the shared store.
+
+function fmtRs(n: number): string {
+  return `Rs. ${n.toLocaleString("en-PK", { maximumFractionDigits: Number.isInteger(n) ? 0 : 2 })}`;
+}
+
+const inputCls =
+  "w-full min-h-[44px] px-3 rounded-xl border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-[#FF6600]/40";
+const labelCls = "block text-xs font-bold text-[var(--ink-2)] mb-1 uppercase tracking-wide";
+
+interface SiteForm {
+  code: string;
   name: string;
-  client: string;
-  location: string;
-  boilerModels: string[];
-  fuelTypes: string[];
-  boilerCount: number;
-  staffCount: number;
-  status: "Active" | "In Maintenance" | "Standby";
-  supervisor: { name: string; phone: string; avatar: string } | null;
-  foreman: { name: string; phone: string; avatar: string } | null;
-  contact: { name: string; phone: string } | null;
+  city: string;
+  clientName: string;
+  steamRatePerTon: string;
+  foremanName: string;
+  foremanPhone: string;
+  openingBalance: string;
+  openingDate: string;
+  status: Site["status"];
 }
 
 export default function SitesPage() {
+  const [, setTick] = useState(0);
   const [search, setSearch] = useState("");
-  const [showAddSite, setShowAddSite] = useState(false);
-  const [tick, setTick] = useState(0);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<Site | null>(null);
+  const [form, setForm] = useState<SiteForm>({
+    code: "", name: "", city: "", clientName: "", steamRatePerTon: "5200",
+    foremanName: "", foremanPhone: "", openingBalance: "0",
+    openingDate: "2026-10-31", status: "active",
+  });
 
   useEffect(() => {
     const unsub = DemoStore.subscribe(() => setTick((t) => t + 1));
     return () => unsub();
   }, []);
 
-  const sites = useMemo<DerivedSite[]>(() => {
-    void tick; // recompute whenever the store notifies
-    const boilers = DemoStore.getBoilers();
-    const staff = DemoStore.getStaff();
-    const bySite = new Map<string, DerivedSite>();
-    for (const b of boilers) {
-      let site = bySite.get(b.siteName);
-      if (!site) {
-        site = {
-          name: b.siteName,
-          client: b.clientName,
-          location: b.siteLocation,
-          boilerModels: [],
-          fuelTypes: [],
-          boilerCount: 0,
-          staffCount: 0,
-          status: "Standby",
-          supervisor: null,
-          foreman: null,
-          contact: null,
-        };
-        bySite.set(b.siteName, site);
-      }
-      site.boilerCount += 1;
-      if (!site.boilerModels.includes(b.model)) site.boilerModels.push(b.model);
-      if (!site.fuelTypes.includes(b.fuelType)) site.fuelTypes.push(b.fuelType);
-    }
-    for (const site of bySite.values()) {
-      const siteBoilers = boilers.filter((b) => b.siteName === site.name);
-      const siteStaff = staff.filter((s) => s.assignedSite === site.name);
-      site.staffCount = siteStaff.length;
-      site.status = siteBoilers.some((b) => b.status === "operational")
-        ? "Active"
-        : siteBoilers.some((b) => b.status === "maintenance")
-          ? "In Maintenance"
-          : "Standby";
-      const sup = siteStaff.find((s) => s.role === "Shift Supervisor");
-      site.supervisor = sup ? { name: sup.name, phone: sup.phone, avatar: sup.avatar } : null;
-      const leadName = siteBoilers[0]?.leadOperatorName;
-      const lead = leadName ? staff.find((s) => s.name === leadName) : undefined;
-      site.foreman = leadName
-        ? { name: leadName, phone: lead?.phone ?? "", avatar: lead?.avatar ?? "" }
-        : null;
-      const contactBoiler = siteBoilers.find((b) => b.siteContactName);
-      site.contact = contactBoiler
-        ? { name: contactBoiler.siteContactName!, phone: contactBoiler.siteContactPhone ?? "" }
-        : null;
-    }
-    return Array.from(bySite.values());
-  }, [tick]);
+  const sites = DemoStore.getSites();
+  const boilers = DemoStore.getBoilers();
+  const staff = DemoStore.getStaff();
+  const warehouse = DemoStore.warehouseSummary();
 
-  return (
-    <>
-      <SitesGrid sites={sites} search={search} setSearch={setSearch} onAddSite={() => setShowAddSite(true)} />
-      <AddSiteModal open={showAddSite} onClose={() => setShowAddSite(false)} />
-    </>
-  );
-}
-
-function SitesGrid({
-  sites,
-  search,
-  setSearch,
-  onAddSite,
-}: {
-  sites: DerivedSite[];
-  search: string;
-  setSearch: (v: string) => void;
-  onAddSite: () => void;
-}) {
+  const q = search.trim().toLowerCase();
   const filtered = sites.filter((s) => {
-    const q = search.trim().toLowerCase();
     if (!q) return true;
-    return [s.name, s.client, s.location, s.supervisor?.name ?? "", s.foreman?.name ?? ""]
+    return [s.name, s.clientName, s.city, s.code, s.foremanName]
       .join(" ")
       .toLowerCase()
       .includes(q);
   });
-  const activeCount = sites.filter((s) => s.status === "Active").length;
+  const activeCount = sites.filter((s) => s.status === "active").length;
+  const totalClientBalance = sites.reduce((sum, s) => sum + DemoStore.clientBalance(s.id), 0);
+  const totalStock = warehouse.reduce((sum, w) => sum + w.balance, 0);
+
+  const openAdd = () => {
+    setEditing(null);
+    setForm({
+      code: "", name: "", city: "", clientName: "", steamRatePerTon: "5200",
+      foremanName: "", foremanPhone: "", openingBalance: "0",
+      openingDate: "2026-10-31", status: "active",
+    });
+    setFormOpen(true);
+  };
+
+  const openEdit = (s: Site) => {
+    setEditing(s);
+    setForm({
+      code: s.code, name: s.name, city: s.city, clientName: s.clientName,
+      steamRatePerTon: String(s.steamRatePerTon), foremanName: s.foremanName,
+      foremanPhone: s.foremanPhone, openingBalance: String(s.openingBalance),
+      openingDate: s.openingDate, status: s.status,
+    });
+    setFormOpen(true);
+  };
+
+  const save = () => {
+    const rate = Number(form.steamRatePerTon);
+    const opening = Number(form.openingBalance);
+    if (!form.code.trim() || !form.name.trim() || !(rate > 0) || Number.isNaN(opening)) {
+      setNotice("Site code, name, a steam rate above zero and opening balance are required.");
+      return;
+    }
+    const payload = {
+      code: form.code.trim(),
+      name: form.name.trim(),
+      city: form.city.trim(),
+      clientName: form.clientName.trim(),
+      steamRatePerTon: rate,
+      foremanName: form.foremanName.trim(),
+      foremanPhone: form.foremanPhone.trim(),
+      openingBalance: opening,
+      openingDate: form.openingDate,
+      status: form.status,
+    };
+    const result = editing
+      ? DemoStore.updateSite(editing.id, payload)
+      : DemoStore.addSite(payload);
+    if (!result) {
+      setNotice("Saving the site was refused by the store.");
+      return;
+    }
+    setNotice(null);
+    setFormOpen(false);
+  };
 
   return (
     <div className="space-y-6">
@@ -121,15 +121,16 @@ function SitesGrid({
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-[#FF6600] uppercase tracking-wider">
-              Deployment Facilities
+              Factory Sites
             </span>
-            <span className="text-xs text-gray-500 font-medium">Stationed Personnel & Station Oversight</span>
+            <span className="text-xs text-gray-500 font-medium">Steam sold to each client factory</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#111827] tracking-tight font-[family-name:var(--font-display)] mt-1">
-            Client Facility Sites
+            Client Factory Sites
           </h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Every site with a Stoker boiler in the shared fleet — derived live from Boilers and HR data, so a new deployment appears here on its own.
+            Every factory where our boilers run — client balance, warehouse fuel stock and staff,
+            live from the shared store.
           </p>
         </div>
 
@@ -137,11 +138,11 @@ function SitesGrid({
           <div className="bg-white px-4 py-2.5 rounded-2xl border border-gray-200 shadow-sm">
             <span className="text-[10px] font-bold text-gray-400 block uppercase">Operational Footprint</span>
             <span className="text-base font-extrabold text-gray-900">
-              {sites.length} Industrial Facilities · {activeCount} Active
+              {sites.length} Sites · {activeCount} Active
             </span>
           </div>
           <button
-            onClick={onAddSite}
+            onClick={openAdd}
             className="flex items-center gap-2 px-5 min-h-[48px] rounded-2xl bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-extrabold shadow-sm transition-colors"
           >
             <Plus className="w-4 h-4" />
@@ -150,157 +151,267 @@ function SitesGrid({
         </div>
       </div>
 
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-[#181B20] text-white rounded-3xl px-6 py-5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+            Total client balance (receivable)
+          </div>
+          <div className="text-2xl font-extrabold mt-1 tabular-nums">
+            {fmtRs(Math.abs(totalClientBalance))} {totalClientBalance >= 0 ? "DB" : "CR"}
+          </div>
+        </div>
+        <div className="bg-white border border-gray-200 rounded-3xl px-6 py-5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Warehouse fuel stock</div>
+          <div className="text-2xl font-extrabold mt-1 tabular-nums">
+            {totalStock.toLocaleString("en-PK", { maximumFractionDigits: 2 })} Monds
+          </div>
+        </div>
+        <div className="bg-white border border-gray-200 rounded-3xl px-6 py-5">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">Boilers deployed</div>
+          <div className="text-2xl font-extrabold mt-1 tabular-nums">
+            {boilers.length}
+            <span className="text-sm font-bold text-emerald-600 ml-2">
+              {boilers.filter((b) => b.status === "operational").length} operational
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+          <span>{notice}</span>
+          <button onClick={() => setNotice(null)} aria-label="Dismiss" className="shrink-0">
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       <div className="bg-white rounded-3xl p-5 sm:p-7 border border-gray-200/90 shadow-sm space-y-6">
         <div className="flex items-center justify-between gap-3 pb-3 border-b border-gray-100">
           <div className="relative flex-1 max-w-md">
             <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search facility sites, clients, supervisors, foremen..."
+              placeholder="Search sites, clients, cities, foremen…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="w-full pl-9 pr-4 py-2 bg-[#F3F4F7] text-xs rounded-xl border border-transparent focus:border-[#FF6600] focus:bg-white focus:outline-none placeholder:text-gray-400"
+              className="w-full min-h-[44px] pl-9 pr-4 bg-[#F3F4F7] text-sm rounded-xl border border-transparent focus:border-[#FF6600] focus:bg-white focus:outline-none placeholder:text-gray-400"
             />
           </div>
 
           <Link
             href="/steam"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-[#FF6600] bg-orange-50 hover:bg-orange-100 border border-orange-200"
+            className="flex items-center gap-1.5 px-3 min-h-[44px] rounded-xl text-xs font-bold text-[#FF6600] bg-orange-50 hover:bg-orange-100 border border-orange-200"
           >
             <Gauge className="w-4 h-4" />
-            <span>Steam Telemetry</span>
+            <span>Steam Log</span>
           </Link>
         </div>
 
         {filtered.length === 0 ? (
           <p className="text-sm text-gray-500 py-8 text-center">
-            No facility sites match your search. Clear the search to see all {sites.length} sites.
+            No sites match your search. Clear the search to see all {sites.length} sites.
           </p>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {filtered.map((s) => (
-              <div
-                key={s.name}
-                className="p-5 rounded-2xl bg-[#F8F9FB] border border-gray-200/80 hover:border-orange-300 transition-all flex flex-col justify-between space-y-4 hover:shadow-sm"
-              >
-                <div>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="w-10 h-10 rounded-xl bg-orange-50 text-[#FF6600] flex items-center justify-center font-bold">
-                      <Building2 className="w-5 h-5" />
-                    </div>
-                    <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
-                      s.status === "Active"
-                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                        : s.status === "Standby"
-                          ? "bg-gray-100 text-gray-700 border-gray-300"
-                          : "bg-amber-50 text-amber-700 border-amber-200"
-                    }`}>
-                      ● {s.status}
-                    </span>
-                  </div>
-
-                  <h3 className="font-extrabold text-sm sm:text-base text-gray-900 mt-3 leading-snug">{s.name}</h3>
-                  <span className="text-xs text-gray-500 font-semibold block mt-0.5">{s.client}</span>
-
-                  <div className="flex items-center gap-1.5 mt-2 text-[11px] text-gray-600">
-                    <MapPin className="w-3.5 h-3.5 text-[#FF6600] shrink-0" />
-                    <span className="truncate">{s.location}</span>
-                  </div>
-
-                  {s.contact && (
-                    <div className="flex items-center gap-1.5 mt-1.5 text-[11px] text-gray-600">
-                      <Phone className="w-3.5 h-3.5 text-[#FF6600] shrink-0" />
-                      <span className="truncate">
-                        Site contact: {s.contact.name}
-                        {s.contact.phone ? ` · ${s.contact.phone}` : ""}
+            {filtered.map((site) => {
+              const siteBoilers = boilers.filter((b) => b.siteId === site.id);
+              const staffCount = staff.filter(
+                (s) => s.siteId === site.id && s.status === "active"
+              ).length;
+              const stock = warehouse
+                .filter((w) => w.siteId === site.id)
+                .reduce((sum, w) => sum + w.balance, 0);
+              const balance = DemoStore.clientBalance(site.id);
+              return (
+                <div
+                  key={site.id}
+                  className={`p-5 rounded-2xl bg-[#F8F9FB] border border-gray-200/80 hover:border-orange-300 transition-all flex flex-col justify-between space-y-4 hover:shadow-sm ${
+                    site.status === "inactive" ? "opacity-60" : ""
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="w-10 h-10 rounded-xl bg-orange-50 text-[#FF6600] flex items-center justify-center font-bold">
+                        <Building2 className="w-5 h-5" />
+                      </div>
+                      <span
+                        className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
+                          site.status === "active"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-gray-100 text-gray-600 border-gray-300"
+                        }`}
+                      >
+                        ● {site.status === "active" ? "Active" : "Inactive"}
                       </span>
                     </div>
-                  )}
 
-                  <div className="mt-3 p-2.5 rounded-xl bg-white border border-gray-200/70 space-y-1">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-gray-500">Boilers on site:</span>
-                      <span className="font-bold text-gray-900">{s.boilerCount}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-gray-500">Staff stationed:</span>
-                      <span className="font-bold text-gray-900">{s.staffCount}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-gray-500">Models:</span>
-                      <span className="font-semibold text-gray-900 text-right">{s.boilerModels.join(", ")}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-gray-500">Fuel:</span>
-                      <span className="font-semibold text-orange-600 text-right">{s.fuelTypes.join(", ")}</span>
-                    </div>
-                  </div>
+                    <h3 className="font-extrabold text-sm sm:text-base text-gray-900 mt-3 leading-snug">
+                      {site.name}
+                      <span className="ml-2 text-[11px] font-mono font-bold text-gray-400">#{site.code}</span>
+                    </h3>
+                    <span className="text-xs text-gray-500 font-semibold block mt-0.5">{site.clientName}</span>
 
-                  <div className="mt-3 pt-3 border-t border-gray-200/60 space-y-2.5">
-                    <div className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400">
-                      Station Personnel Leadership
+                    <div className="flex items-center gap-1.5 mt-2 text-[11px] text-gray-600">
+                      <MapPin className="w-3.5 h-3.5 text-[#FF6600] shrink-0" />
+                      <span className="truncate">{site.city}</span>
                     </div>
 
-                    {s.supervisor ? (
-                      <div className="flex items-center justify-between p-2 rounded-xl bg-amber-50/70 border border-amber-200/60">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <img
-                            src={s.supervisor.avatar}
-                            alt={s.supervisor.name}
-                            className="w-7 h-7 rounded-full object-cover shrink-0 ring-1 ring-amber-400"
-                            onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                          />
+                    <div className="mt-3 p-2.5 rounded-xl bg-white border border-gray-200/70 space-y-1">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-gray-500">Client balance:</span>
+                        <span className="font-extrabold text-gray-900 tabular-nums">
+                          {fmtRs(Math.abs(balance))} {balance >= 0 ? "DB" : "CR"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-gray-500">Steam rate:</span>
+                        <span className="font-bold text-gray-900 tabular-nums">{fmtRs(site.steamRatePerTon)} / ton</span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-gray-500">Warehouse stock:</span>
+                        <span className="font-bold text-gray-900 tabular-nums">
+                          {stock.toLocaleString("en-PK", { maximumFractionDigits: 2 })} Monds
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-gray-500">Boilers on site:</span>
+                        <span className="font-bold text-gray-900 tabular-nums">
+                          {siteBoilers.length}
+                          <span className="text-emerald-600 font-semibold">
+                            {" "}({siteBoilers.filter((b) => b.status === "operational").length} operational)
+                          </span>
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="text-gray-500">Staff stationed:</span>
+                        <span className="font-bold text-gray-900 tabular-nums">{staffCount}</span>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 pt-3 border-t border-gray-200/60">
+                      <div className="text-[10px] font-extrabold uppercase tracking-wider text-gray-400 mb-2">
+                        Site Foreman
+                      </div>
+                      {site.foremanName ? (
+                        <div className="flex items-center justify-between p-2 rounded-xl bg-blue-50/70 border border-blue-200/60">
                           <div className="min-w-0">
-                            <div className="text-xs font-extrabold text-gray-900 truncate">{s.supervisor.name}</div>
-                            <div className="text-[9px] font-bold text-amber-800">Site Supervisor</div>
+                            <div className="text-xs font-extrabold text-gray-900 truncate">{site.foremanName}</div>
+                            <div className="text-[9px] font-bold text-blue-800">Foreman — field app</div>
                           </div>
-                        </div>
-                        {s.supervisor.phone && (
-                          <a href={`tel:${s.supervisor.phone}`} className="p-1 rounded-lg text-amber-700 hover:bg-amber-100" title={s.supervisor.phone}>
-                            <Phone className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="p-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px] text-gray-500">
-                        No Shift Supervisor assigned to this site in HR yet.
-                      </div>
-                    )}
-
-                    {s.foreman ? (
-                      <div className="flex items-center justify-between p-2 rounded-xl bg-blue-50/70 border border-blue-200/60">
-                        <div className="flex items-center gap-2 min-w-0">
-                          {s.foreman.avatar && (
-                            <img
-                              src={s.foreman.avatar}
-                              alt={s.foreman.name}
-                              className="w-7 h-7 rounded-full object-cover shrink-0 ring-1 ring-blue-400"
-                              onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
-                            />
+                          {site.foremanPhone && (
+                            <a
+                              href={`tel:${site.foremanPhone}`}
+                              className="flex items-center gap-1 px-2 min-h-[44px] rounded-lg text-blue-700 hover:bg-blue-100 text-[11px] font-bold tabular-nums"
+                            >
+                              <Phone className="w-3.5 h-3.5" />
+                              {site.foremanPhone}
+                            </a>
                           )}
-                          <div className="min-w-0">
-                            <div className="text-xs font-extrabold text-gray-900 truncate">{s.foreman.name}</div>
-                            <div className="text-[9px] font-bold text-blue-800">Lead Operator (Boiler Foreman)</div>
-                          </div>
                         </div>
-                        {s.foreman.phone && (
-                          <a href={`tel:${s.foreman.phone}`} className="p-1 rounded-lg text-blue-700 hover:bg-blue-100" title={s.foreman.phone}>
-                            <Phone className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="p-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px] text-gray-500">
-                        No lead operator recorded for this site&apos;s boilers yet.
-                      </div>
-                    )}
+                      ) : (
+                        <div className="p-2 rounded-xl bg-gray-50 border border-gray-200 text-[11px] text-gray-500">
+                          No foreman assigned yet — set one in Settings → Sites &amp; Rates.
+                        </div>
+                      )}
+                    </div>
                   </div>
+
+                  <button
+                    onClick={() => openEdit(site)}
+                    className="flex items-center justify-center gap-1.5 w-full min-h-[44px] rounded-xl text-xs font-bold bg-white border border-gray-300 text-gray-700 hover:border-[#FF6600] hover:text-[#FF6600]"
+                    aria-label={`Edit site ${site.name}`}
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Edit Site
+                  </button>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>
+
+      {formOpen && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4">
+          <div className="w-full max-w-lg bg-white rounded-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-extrabold text-gray-900 font-[family-name:var(--font-display)]">
+                {editing ? `Edit Site — ${editing.name}` : "Add Site"}
+              </h2>
+              <button onClick={() => setFormOpen(false)} aria-label="Close" className="p-2">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className={labelCls} htmlFor="site-code">Code</label>
+                <input id="site-code" className={inputCls} value={form.code}
+                  onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="27" />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="site-city">City</label>
+                <input id="site-city" className={inputCls} value={form.city}
+                  onChange={(e) => setForm({ ...form, city: e.target.value })} placeholder="Faisalabad" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className={labelCls} htmlFor="site-name">Site Name</label>
+                <input id="site-name" className={inputCls} value={form.name}
+                  onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Hilal" />
+              </div>
+              <div className="sm:col-span-2">
+                <label className={labelCls} htmlFor="site-client">Client Name</label>
+                <input id="site-client" className={inputCls} value={form.clientName}
+                  onChange={(e) => setForm({ ...form, clientName: e.target.value })} placeholder="e.g. Hilal Foods" />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="site-rate">Steam Rate (Rs. / Ton)</label>
+                <input id="site-rate" className={inputCls} type="number" min="0" inputMode="numeric"
+                  value={form.steamRatePerTon}
+                  onChange={(e) => setForm({ ...form, steamRatePerTon: e.target.value })} />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="site-status">Status</label>
+                <select id="site-status" className={inputCls} value={form.status}
+                  onChange={(e) => setForm({ ...form, status: e.target.value as Site["status"] })}>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="site-foreman">Foreman Name</label>
+                <input id="site-foreman" className={inputCls} value={form.foremanName}
+                  onChange={(e) => setForm({ ...form, foremanName: e.target.value })} />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="site-foreman-phone">Foreman Phone</label>
+                <input id="site-foreman-phone" className={inputCls} value={form.foremanPhone}
+                  onChange={(e) => setForm({ ...form, foremanPhone: e.target.value })} placeholder="03xx-xxxxxxx" />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="site-opening">Opening Balance DB (Rs.)</label>
+                <input id="site-opening" className={inputCls} type="number" inputMode="numeric"
+                  value={form.openingBalance}
+                  onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} />
+              </div>
+              <div>
+                <label className={labelCls} htmlFor="site-opening-date">Opening Date</label>
+                <input id="site-opening-date" className={inputCls} type="date" value={form.openingDate}
+                  onChange={(e) => setForm({ ...form, openingDate: e.target.value })} />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setFormOpen(false)}
+                className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-white border border-gray-300 text-gray-700">
+                Cancel
+              </button>
+              <button onClick={save}
+                className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-[#FF6600] text-white hover:bg-[#e55c00]">
+                {editing ? "Save Changes" : "Add Site"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
