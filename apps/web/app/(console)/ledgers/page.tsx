@@ -1,47 +1,150 @@
 "use client";
 
-import { useState, useEffect } from "react";
+/**
+ * Ledgers — client-format books (Vendor | Client | Bank & Cash).
+ * Columns mirror the client's printed ledger exactly:
+ * Date | Particular | B.# | V.# | Qty | Rate | Debit | Credit | Balance (CR/DB)
+ * with a Total Debit/Credit footer, a Ledger Summary strip and an
+ * Items Summary table. All figures come from DemoStore ledger builders
+ * (opening + postings); this page only formats and records payments.
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   BookOpen,
-  CheckCircle2,
-  Plus,
   Search,
-  Filter,
-  FileText,
-  DollarSign,
-  TrendingUp,
-  Building2,
-  Calendar,
-  X,
-  ArrowRight,
-  ShieldCheck,
-  ChevronRight,
   Printer,
   Download,
-  AlertCircle,
+  Plus,
+  X,
+  Phone,
+  Building2,
   Truck,
-  Users,
-  Receipt,
+  Landmark,
+  ArrowDownCircle,
+  ArrowUpCircle,
+  CalendarRange,
+  CheckCircle2,
 } from "lucide-react";
-import {
-  DemoStore,
-  dispatchVerification,
-  DemoJournalEntry,
-  DemoLedgerAccount,
-  DemoSupplier,
-  DemoSteamInvoice,
-  DemoVendorPayment,
-  DemoFuelDispatch,
-} from "../../demo-store";
-import VendorPaymentModal from "../_components/VendorPaymentModal";
+import { DemoStore } from "../../demo-store";
+import type { LedgerLine, LedgerResult, MoneyAccount, Site, Vendor } from "../../demo-store";
 
-const fmtRs = (n: number) => `Rs. ${n.toLocaleString("en-PK")}`;
+/* Formatting helpers (client print format) */
 
-function downloadCsv(filename: string, rows: string[][]) {
-  const csv = rows
-    .map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","))
-    .join("\n");
-  const blob = new Blob([csv], { type: "text/csv" });
+const rs2 = (n: number): string =>
+  n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const rs0 = (n: number): string =>
+  n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+const qty3 = (n: number): string =>
+  n.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+/** ISO yyyy-mm-dd -> dd/mm/yyyy (client ledger format). */
+const dmy = (iso: string): string => {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return y && m && d ? `${d}/${m}/${y}` : iso;
+};
+
+const isoOf = (d: Date): string => {
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+};
+const todayIso = (): string => isoOf(new Date());
+
+type Tab = "vendor" | "client" | "bank";
+type Preset = "all" | "thisMonth" | "lastMonth" | "last90";
+
+const PRESETS: { id: Preset; label: string }[] = [
+  { id: "all", label: "All Time" },
+  { id: "thisMonth", label: "This Month" },
+  { id: "lastMonth", label: "Last Month" },
+  { id: "last90", label: "Last 90 Days" },
+];
+
+function presetRange(preset: Preset): { from: string; to: string } {
+  const now = new Date();
+  if (preset === "thisMonth") {
+    return { from: isoOf(new Date(now.getFullYear(), now.getMonth(), 1)), to: todayIso() };
+  }
+  if (preset === "lastMonth") {
+    return {
+      from: isoOf(new Date(now.getFullYear(), now.getMonth() - 1, 1)),
+      to: isoOf(new Date(now.getFullYear(), now.getMonth(), 0)),
+    };
+  }
+  if (preset === "last90") {
+    const start = new Date(now);
+    start.setDate(start.getDate() - 89);
+    return { from: isoOf(start), to: todayIso() };
+  }
+  return { from: "", to: "" };
+}
+
+/* Day subtotal rows ("Raw Purchase Total" / "Sale Invoice Total") */
+
+interface DisplayRow {
+  kind: "line" | "subtotal";
+  line?: LedgerLine;
+  date: string;
+  label?: string;
+  qty?: number;
+  amount?: number;
+  amountSide?: "debit" | "credit";
+}
+
+function buildDisplayRows(lines: LedgerLine[], tab: Tab): DisplayRow[] {
+  const rows: DisplayRow[] = lines.map((line) => ({ kind: "line", line, date: line.date }));
+  if (tab === "bank") return rows;
+
+  const prefix = tab === "vendor" ? "PV" : "SV";
+  const label = tab === "vendor" ? "Raw Purchase Total" : "Sale Invoice Total";
+  const out: DisplayRow[] = [];
+  let i = 0;
+  while (i < rows.length) {
+    const row = rows[i];
+    if (!row || !row.line) {
+      i += 1;
+      continue;
+    }
+    out.push(row);
+    if (!row.line.voucherNo.startsWith(prefix)) {
+      i += 1;
+      continue;
+    }
+    let qty = row.line.qty ?? 0;
+    let amount = tab === "vendor" ? row.line.credit : row.line.debit;
+    let count = 1;
+    let j = i + 1;
+    while (j < rows.length) {
+      const next = rows[j];
+      if (!next || !next.line) break;
+      if (next.date !== row.date || !next.line.voucherNo.startsWith(prefix)) break;
+      out.push(next);
+      qty += next.line.qty ?? 0;
+      amount += tab === "vendor" ? next.line.credit : next.line.debit;
+      count += 1;
+      j += 1;
+    }
+    if (count >= 2) {
+      out.push({
+        kind: "subtotal",
+        date: row.date,
+        label,
+        qty,
+        amount,
+        amountSide: tab === "vendor" ? "credit" : "debit",
+      });
+    }
+    i = j;
+  }
+  return out;
+}
+
+function downloadCsv(filename: string, rows: string[][]): void {
+  const escape = (cell: string) => `"${cell.replace(/"/g, '""')}"`;
+  const text = rows.map((r) => r.map(escape).join(",")).join("\r\n");
+  const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -50,1230 +153,964 @@ function downloadCsv(filename: string, rows: string[][]) {
   URL.revokeObjectURL(url);
 }
 
-export default function LedgersConsolePage() {
-  const [activeTab, setActiveTab] = useState<"JOURNAL" | "ACCOUNTS" | "TRIAL_BALANCE" | "VENDORS" | "CLIENTS" | "BANK">("JOURNAL");
-  const [journalEntries, setJournalEntries] = useState<DemoJournalEntry[]>([]);
-  const [accounts, setAccounts] = useState<DemoLedgerAccount[]>([]);
-  const [suppliers, setSuppliers] = useState<DemoSupplier[]>([]);
-  const [invoices, setInvoices] = useState<DemoSteamInvoice[]>([]);
-  const [vendorPayments, setVendorPayments] = useState<DemoVendorPayment[]>([]);
-  const [dispatches, setDispatches] = useState<DemoFuelDispatch[]>([]);
-  const [selectedVendorId, setSelectedVendorId] = useState<string>("");
-  const [selectedClientName, setSelectedClientName] = useState<string>("");
-  const [selectedBankCode, setSelectedBankCode] = useState<string>("1030");
-  const [payingSupplier, setPayingSupplier] = useState<DemoSupplier | null>(null);
-  const [selectedAccountCode, setSelectedAccountCode] = useState<string>("1050");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [sourceTypeFilter, setSourceTypeFilter] = useState<string>("All");
+/* Payment / receipt / other-entry modal */
 
-  // Post New Journal Entry Modal
-  const [isNewJvOpen, setIsNewJvOpen] = useState(false);
-  const [jvDate, setJvDate] = useState(new Date().toISOString().slice(0, 10));
-  const [jvSourceDoc, setJvSourceDoc] = useState("");
-  const [jvSourceType, setJvSourceType] = useState<DemoJournalEntry["sourceType"]>("Fuel Delivery");
-  const [jvDebitCode, setJvDebitCode] = useState("1050");
-  const [jvCreditCode, setJvCreditCode] = useState("2010");
-  const [jvAmount, setJvAmount] = useState("");
-  const [jvError, setJvError] = useState("");
-  const [jvNarration, setJvNarration] = useState("");
-  const [jvPostedBy, setJvPostedBy] = useState("Murtaza Ali (Finance Lead)");
-  const [jvApprovedBy, setJvApprovedBy] = useState("Chaudhry Tariq (Super Admin)");
-  const [successToast, setSuccessToast] = useState("");
+type MoneyKind = "vendor_payment" | "client_receipt" | "other_in" | "other_out";
 
-  const refreshData = () => {
-    setJournalEntries(DemoStore.getJournalEntries());
-    setAccounts(DemoStore.getLedgerAccounts());
-    setSuppliers(DemoStore.getSuppliers());
-    setInvoices(DemoStore.getInvoices());
-    setVendorPayments(DemoStore.getVendorPayments());
-    setDispatches(DemoStore.getFuelDispatches());
-    setSelectedVendorId((prev) => prev || DemoStore.getSuppliers()[0]?.id || "");
-    setSelectedClientName((prev) => prev || DemoStore.getClientSettings()[0]?.clientName || "");
-  };
+interface MoneyFormState {
+  kind: MoneyKind;
+  date: string;
+  amount: string;
+  accountId: string;
+  chequeNo: string;
+  note: string;
+  partyName: string;
+}
+
+const KIND_TITLES: Record<MoneyKind, string> = {
+  vendor_payment: "Record Payment",
+  client_receipt: "Record Receipt",
+  other_in: "Other Receipt (In)",
+  other_out: "Other Payment (Out)",
+};
+
+const inputCls =
+  "w-full px-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] bg-white min-h-[44px]";
+const labelCls = "block text-xs font-bold text-gray-700 mb-1";
+
+export default function LedgersPage() {
+  const [mounted, setMounted] = useState(false);
+  const [, setTick] = useState(0);
+
+  const [tab, setTab] = useState<Tab>("vendor");
+  const [vendorId, setVendorId] = useState<string>("");
+  const [siteId, setSiteId] = useState<string>("");
+  const [accountId, setAccountId] = useState<string>("");
+  const [partySearch, setPartySearch] = useState("");
+  const [preset, setPreset] = useState<Preset>("all");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [moneyForm, setMoneyForm] = useState<MoneyFormState | null>(null);
+  const [formError, setFormError] = useState("");
+  const [notice, setNotice] = useState("");
 
   useEffect(() => {
-    refreshData();
-    const unsub = DemoStore.subscribe(refreshData);
-    return () => unsub();
+    setMounted(true);
+    return DemoStore.subscribe(() => setTick((t) => t + 1));
   }, []);
 
-  const showNotification = (msg: string) => {
-    setSuccessToast(msg);
-    setTimeout(() => setSuccessToast(""), 3500);
+  const vendors: Vendor[] = mounted ? DemoStore.getVendors() : [];
+  const sites: Site[] = mounted ? DemoStore.getSites() : [];
+  const accounts: MoneyAccount[] = mounted ? DemoStore.getAccounts() : [];
+  const activeUser = mounted ? DemoStore.getActiveUser() : null;
+  const companyName = mounted ? DemoStore.getSettings().companyName : "";
+
+  useEffect(() => {
+    if (!mounted) return;
+    if (!vendorId && vendors.length > 0) setVendorId(vendors[0]?.id ?? "");
+    if (!siteId && sites.length > 0) setSiteId(sites[0]?.id ?? "");
+    if (!accountId && accounts.length > 0) setAccountId(accounts[0]?.id ?? "");
+  }, [mounted, vendorId, siteId, accountId, vendors, sites, accounts]);
+
+  const selectedVendor = vendors.find((v) => v.id === vendorId) ?? null;
+  const selectedSite = sites.find((s) => s.id === siteId) ?? null;
+  const selectedAccount = accounts.find((a) => a.id === accountId) ?? null;
+
+  const result: LedgerResult | null = useMemo(() => {
+    if (!mounted) return null;
+    const f = from || undefined;
+    const t = to || undefined;
+    if (tab === "vendor" && vendorId) return DemoStore.vendorLedger(vendorId, f, t);
+    if (tab === "client" && siteId) return DemoStore.clientLedger(siteId, f, t);
+    if (tab === "bank" && accountId) return DemoStore.accountLedger(accountId, f, t);
+    return null;
+  }, [mounted, tab, vendorId, siteId, accountId, from, to]);
+
+  const displayRows = useMemo(
+    () => (result ? buildDisplayRows(result.lines, tab) : []),
+    [result, tab]
+  );
+
+  const summary = useMemo(() => {
+    const lines = result?.lines ?? [];
+    const purchase = lines
+      .filter((l) => l.voucherNo.startsWith("PV"))
+      .reduce((sum, l) => sum + l.credit, 0);
+    const sale = lines
+      .filter((l) => l.voucherNo.startsWith("SV"))
+      .reduce((sum, l) => sum + l.debit, 0);
+    const paidOut = lines
+      .filter((l) => l.voucherNo.startsWith("CP"))
+      .reduce((sum, l) => sum + l.debit, 0);
+    const receivedIn = lines
+      .filter((l) => l.voucherNo.startsWith("CR"))
+      .reduce((sum, l) => sum + l.credit, 0);
+    const ledgerDays = new Set(lines.map((l) => l.date)).size;
+    return {
+      purchase,
+      netPurchase: purchase - paidOut,
+      sale,
+      netSale: sale - receivedIn,
+      ledgerDays,
+    };
+  }, [result]);
+
+  if (!mounted) {
+    return <div className="py-16 text-center text-sm text-gray-500">Loading ledgers…</div>;
+  }
+
+  const applyPreset = (p: Preset) => {
+    setPreset(p);
+    const range = presetRange(p);
+    setFrom(range.from);
+    setTo(range.to);
   };
 
-  // Filtered Journal Entries
-  const filteredEntries = journalEntries.filter((je) => {
-    const matchesSearch =
-      je.entryNo.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      je.narration.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      je.sourceDoc.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      je.debitAccountName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      je.creditAccountName.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesSource = sourceTypeFilter === "All" || je.sourceType === sourceTypeFilter;
-    return matchesSearch && matchesSource;
-  });
+  const partyName =
+    tab === "vendor"
+      ? selectedVendor?.name ?? ""
+      : tab === "client"
+        ? selectedSite?.name ?? ""
+        : selectedAccount?.name ?? "";
+  const partyCode =
+    tab === "vendor"
+      ? selectedVendor?.code ?? ""
+      : tab === "client"
+        ? selectedSite?.code ?? ""
+        : selectedAccount?.code ?? "";
+  const partyPhone =
+    tab === "vendor"
+      ? selectedVendor?.phone ?? ""
+      : tab === "client"
+        ? selectedSite?.foremanPhone ?? ""
+        : selectedAccount?.accountNo ?? "";
+  const ledgerTitle =
+    tab === "vendor" ? "Vendor Ledger" : tab === "client" ? "Client Ledger" : "Bank & Cash Ledger";
+  const qtyUnitLabel = tab === "vendor" ? "Monds" : tab === "client" ? "Tons" : "";
 
-  // Calculate totals
-  const totalDebitSum = journalEntries.reduce((acc, curr) => acc + curr.debitAmount, 0);
-  const totalCreditSum = journalEntries.reduce((acc, curr) => acc + curr.creditAmount, 0);
-  const isEquilibrium = totalDebitSum === totalCreditSum;
-  const tbDebitTotal = accounts.filter((a) => a.normalBalance === "Debit").reduce((s, a) => s + a.balance, 0);
-  const tbCreditTotal = accounts.filter((a) => a.normalBalance === "Credit").reduce((s, a) => s + a.balance, 0);
-  const tbDifference = Math.abs(tbDebitTotal - tbCreditTotal);
-  const tbBalanced = tbDifference === 0;
-
-  // Selected account statement
-  const activeAccount = accounts.find((a) => a.code === selectedAccountCode) || accounts[0];
-  const accountEntries = journalEntries.filter(
-    (je) => je.debitAccountCode === selectedAccountCode || je.creditAccountCode === selectedAccountCode
-  );
-  const statementNet = activeAccount
-    ? accountEntries.reduce((s, je) => {
-        if (!activeAccount) return s;
-        const dr = je.debitAccountCode === activeAccount.code ? je.debitAmount : 0;
-        const cr = je.creditAccountCode === activeAccount.code ? je.creditAmount : 0;
-        return s + (activeAccount.normalBalance === "Debit" ? dr - cr : cr - dr);
-      }, 0)
-    : 0;
-  const statementOpening = activeAccount ? activeAccount.balance - statementNet : 0;
-
-  // ---- Vendor ledger statement (approved loads in, payments out) ----
-  type StmtRow = { date: string; ref: string; desc: string; detail?: string; amount: number };
-  const activeSupplier = suppliers.find((s) => s.id === selectedVendorId) || suppliers[0];
-  const vendorRows: StmtRow[] = activeSupplier
-    ? [
-        ...dispatches
-          .filter((d) => d.vendorId === activeSupplier.id && dispatchVerification(d) === "approved")
-          .map((d) => ({
-            date: d.deliveryDate || d.dispatchDate,
-            ref: d.dispatchNo,
-            desc: `${d.fuelType} — vehicle ${d.vehicleNo}`,
-            detail: `${d.dispatchedTons} t @ ${fmtRs(d.ratePerTon)}/t · ${d.targetSite}`,
-            amount: d.totalCostPkr,
-          })),
-        ...vendorPayments
-          .filter((p) => p.supplierId === activeSupplier.id)
-          .map((p) => ({
-            date: p.date,
-            ref: p.paymentNo,
-            desc: p.method === "bank" ? `Payment by cheque ${p.chequeNo ?? ""}` : "Cash payment",
-            detail: p.note || (p.method === "bank" ? `Paid from account ${p.bankAccountCode ?? ""}` : "Paid from cash (1010)"),
-            amount: -p.amount,
-          })),
-      ].sort((a, b) => a.date.localeCompare(b.date))
-    : [];
-  let vRun = 0;
-  const vendorStatement = vendorRows.map((r) => { vRun += r.amount; return { ...r, balance: vRun }; });
-  const vendorLoadsTotal = vendorRows.filter((r) => r.amount > 0).reduce((s, r) => s + r.amount, 0);
-  const vendorPaidTotal = -vendorRows.filter((r) => r.amount < 0).reduce((s, r) => s + r.amount, 0);
-
-  // ---- Client steam ledger statement (bills in, receipts out) ----
-  const clientNames = Array.from(
-    new Set([...DemoStore.getClientSettings().map((c) => c.clientName), ...invoices.map((i) => i.clientName)])
-  );
-  const activeClient = selectedClientName || clientNames[0] || "";
-  const clientInvoices = invoices.filter((i) => i.clientName === activeClient);
-  const clientRows: StmtRow[] = [
-    ...clientInvoices.map((i) => ({
-      date: i.dueDate,
-      ref: i.invoiceNumber,
-      desc: `Steam bill — ${i.steamTonnage.toLocaleString("en-PK")} t @ ${fmtRs(i.tariffPerTon)}/t`,
-      detail: `Tax ${i.taxPercent ?? 16}%${i.taxBearer === "company" ? " (included in tariff)" : ""} · ${i.status}`,
-      amount: i.totalAmount,
-    })),
-    ...clientInvoices
-      .filter((i) => i.status === "Paid" && i.paidDate)
-      .map((i) => ({
-        date: i.paidDate as string,
-        ref: i.invoiceNumber,
-        desc: i.paymentMethod === "Bank" ? `Payment received by cheque ${i.paymentChequeNo ?? ""}` : "Payment received (cash)",
-        detail: i.paymentMethod === "Bank" ? `Into account ${i.paymentAccountCode ?? ""}` : "Into cash (1010)",
-        amount: -i.totalAmount,
-      })),
-  ].sort((a, b) => a.date.localeCompare(b.date));
-  let cRun = 0;
-  const clientStatement = clientRows.map((r) => { cRun += r.amount; return { ...r, balance: cRun }; });
-  const clientBilledTotal = clientRows.filter((r) => r.amount > 0).reduce((s, r) => s + r.amount, 0);
-  const clientReceivedTotal = -clientRows.filter((r) => r.amount < 0).reduce((s, r) => s + r.amount, 0);
-
-  // ---- Bank & cash statement (from journal entries, statement-style) ----
-  const bankAccounts = accounts.filter(
-    (a) =>
-      a.code === "1030" ||
-      a.name.toLowerCase().includes("bank") ||
-      a.name.toLowerCase().includes("petty cash") ||
-      a.name.toLowerCase().includes("float")
-  );
-  const activeBank = bankAccounts.find((a) => a.code === selectedBankCode) || bankAccounts[0];
-  const bankEntries = activeBank
-    ? journalEntries
-        .filter((je) => je.debitAccountCode === activeBank.code || je.creditAccountCode === activeBank.code)
-        .slice()
-        .sort((a, b) => (a.date === b.date ? a.timestamp.localeCompare(b.timestamp) : a.date.localeCompare(b.date)))
-    : [];
-  const bankNet = activeBank
-    ? bankEntries.reduce((s, je) => s + (je.debitAccountCode === activeBank.code ? je.debitAmount : -je.creditAmount), 0)
-    : 0;
-  const bankOpening = activeBank ? activeBank.balance - bankNet : 0;
-  let bRun = bankOpening;
-  const bankStatement = bankEntries.map((je) => {
-    const dr = je.debitAccountCode === activeBank?.code ? je.debitAmount : 0;
-    const cr = je.creditAccountCode === activeBank?.code ? je.creditAmount : 0;
-    bRun += dr - cr;
-    return { je, dr, cr, balance: bRun };
-  });
-
-  const handleCreateJv = (e: React.FormEvent) => {
-    e.preventDefault();
-    const amountVal = parseFloat(jvAmount);
-    if (!amountVal || amountVal <= 0) {
-      setJvError("Please enter a valid amount in PKR (greater than Rs. 0).");
-      return;
-    }
-    if (jvDebitCode === jvCreditCode) {
-      setJvError("Debit and Credit accounts must be distinct.");
-      return;
-    }
-    setJvError("");
-
-    const debitAcc = accounts.find((a) => a.code === jvDebitCode);
-    const creditAcc = accounts.find((a) => a.code === jvCreditCode);
-
-    DemoStore.addJournalEntry({
-      date: jvDate,
-      sourceDoc: jvSourceDoc || `MANUAL-JV-${Date.now().toString().slice(-4)}`,
-      sourceType: jvSourceType,
-      narration: jvNarration || `Manual double-entry adjustment between ${debitAcc?.name} and ${creditAcc?.name}`,
-      debitAccountCode: jvDebitCode,
-      debitAccountName: debitAcc?.name || "Debit Account",
-      debitAmount: amountVal,
-      creditAccountCode: jvCreditCode,
-      creditAccountName: creditAcc?.name || "Credit Account",
-      creditAmount: amountVal,
-      postedBy: jvPostedBy,
-      approvedBy: jvApprovedBy,
+  const openMoneyForm = (kind: MoneyKind) => {
+    const bank = accounts.find((a) => a.kind === "bank");
+    setFormError("");
+    setMoneyForm({
+      kind,
+      date: todayIso(),
+      amount: "",
+      accountId: tab === "bank" && accountId ? accountId : bank?.id ?? accounts[0]?.id ?? "",
+      chequeNo: "",
+      note: kind === "client_receipt" ? "BILL" : "",
+      partyName: "",
     });
-
-    setIsNewJvOpen(false);
-    setJvAmount("");
-    setJvNarration("");
-    showNotification("Journal Voucher successfully posted and accounts updated!");
   };
+
+  const submitMoneyForm = () => {
+    if (!moneyForm) return;
+    const amount = Number(moneyForm.amount);
+    const account = accounts.find((a) => a.id === moneyForm.accountId) ?? null;
+    if (!moneyForm.date) return setFormError("Please pick a date.");
+    if (!Number.isFinite(amount) || amount <= 0)
+      return setFormError("Enter an amount greater than zero.");
+    if (!account) return setFormError("Please choose an account (bank or cash).");
+    if (account.kind === "bank" && !moneyForm.chequeNo.trim()) {
+      return setFormError("Cheque number is required for bank payments / receipts.");
+    }
+    if (
+      (moneyForm.kind === "other_in" || moneyForm.kind === "other_out") &&
+      !moneyForm.partyName.trim()
+    ) {
+      return setFormError("Enter a name / head for this entry (e.g. PROFIT, RETURNABLE).");
+    }
+
+    const party =
+      moneyForm.kind === "vendor_payment"
+        ? {
+            partyType: "vendor" as const,
+            partyId: selectedVendor?.id ?? null,
+            partyName: selectedVendor?.name ?? "",
+          }
+        : moneyForm.kind === "client_receipt"
+          ? {
+              partyType: "client" as const,
+              partyId: selectedSite?.id ?? null,
+              partyName: selectedSite?.name ?? "",
+            }
+          : { partyType: "other" as const, partyId: null, partyName: moneyForm.partyName.trim() };
+
+    const saved = DemoStore.addPayment({
+      date: moneyForm.date,
+      kind: moneyForm.kind,
+      partyType: party.partyType,
+      partyId: party.partyId,
+      partyName: party.partyName,
+      accountId: account.id,
+      chequeNo: account.kind === "bank" ? moneyForm.chequeNo.trim() : null,
+      amount,
+      note: moneyForm.note.trim(),
+      enteredBy: activeUser?.name ?? "Admin",
+    });
+    if (!saved) {
+      return setFormError(
+        "Entry refused by the store — check amount and cheque number, then retry."
+      );
+    }
+    setMoneyForm(null);
+    setNotice(
+      `${KIND_TITLES[moneyForm.kind]} saved — voucher ${saved.voucherNo}, Rs. ${rs2(saved.amount)} (${party.partyName}).`
+    );
+  };
+
+  const exportCsv = () => {
+    if (!result) return;
+    const rows: string[][] = [
+      [companyName || "Stoker Boilers", ledgerTitle],
+      ["Party", `${partyName} (${partyCode})`],
+      ["Period", `${from ? dmy(from) : "Start"} to ${to ? dmy(to) : "Date"}`],
+      [],
+      [
+        "Date",
+        "Particular",
+        "B.#",
+        "V.#",
+        `Qty${qtyUnitLabel ? ` (${qtyUnitLabel})` : ""}`,
+        "Rate",
+        "Debit",
+        "Credit",
+        "Balance",
+        "CR/DB",
+      ],
+      ...result.lines.map((l) => [
+        dmy(l.date),
+        l.particular,
+        l.bookNo,
+        l.voucherNo,
+        l.qty === null ? "" : qty3(l.qty),
+        l.rate === null ? "" : rs2(l.rate),
+        l.debit ? rs2(l.debit) : "",
+        l.credit ? rs2(l.credit) : "",
+        rs2(l.balance),
+        l.balanceType,
+      ]),
+      [],
+      [
+        "",
+        "Total",
+        "",
+        "",
+        result.totalQty ? qty3(result.totalQty) : "",
+        "",
+        rs2(result.totalDebit),
+        rs2(result.totalCredit),
+        rs2(result.closingBalance),
+        result.closingType,
+      ],
+    ];
+    if (result.itemsSummary.length > 0) {
+      rows.push([], ["Items Summary"], ["Item", "Qty", "Amount"]);
+      for (const item of result.itemsSummary) {
+        rows.push([item.itemName, qty3(item.qty), rs2(item.amount)]);
+      }
+    }
+    const safeName = partyName.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "") || "ledger";
+    downloadCsv(`${ledgerTitle.replace(/\s+/g, "-")}-${safeName}.csv`, rows);
+  };
+
+  const search = partySearch.trim().toLowerCase();
+  const visibleVendors = vendors.filter(
+    (v) => !search || v.name.toLowerCase().includes(search) || v.code.includes(search)
+  );
+  const visibleSites = sites.filter(
+    (s) =>
+      !search ||
+      s.name.toLowerCase().includes(search) ||
+      s.clientName.toLowerCase().includes(search) ||
+      s.code.includes(search)
+  );
+  const visibleAccounts = accounts.filter(
+    (a) => !search || a.name.toLowerCase().includes(search) || a.code.includes(search)
+  );
+
+  const balanceBadge = (value: number, positiveType: "CR" | "DB") => {
+    const type = value >= 0 ? positiveType : positiveType === "CR" ? "DB" : "CR";
+    return (
+      <span className="font-mono text-xs font-bold whitespace-nowrap">
+        Rs. {rs0(Math.abs(value))}{" "}
+        <span className={type === "CR" ? "text-emerald-600" : "text-[#FF6600]"}>{type}</span>
+      </span>
+    );
+  };
+
+  const summaryCells: { label: string; value: string }[] = [
+    {
+      label: "Total Qty",
+      value: result && result.totalQty ? `${qty3(result.totalQty)} ${qtyUnitLabel}`.trim() : "—",
+    },
+    { label: "Purchase", value: summary.purchase ? `Rs. ${rs2(summary.purchase)}` : "—" },
+    { label: "Net Purchase", value: summary.purchase ? `Rs. ${rs2(summary.netPurchase)}` : "—" },
+    { label: "Sale", value: summary.sale ? `Rs. ${rs2(summary.sale)}` : "—" },
+    { label: "Net Sale", value: summary.sale ? `Rs. ${rs2(summary.netSale)}` : "—" },
+    { label: "Total Debit", value: result ? `Rs. ${rs2(result.totalDebit)}` : "—" },
+    { label: "Total Credit", value: result ? `Rs. ${rs2(result.totalCredit)}` : "—" },
+    { label: "Ledger Days", value: String(summary.ledgerDays) },
+  ];
+
+  const tabs: { id: Tab; label: string; icon: typeof Truck }[] = [
+    { id: "vendor", label: "Vendor Ledger", icon: Truck },
+    { id: "client", label: "Client Ledger", icon: Building2 },
+    { id: "bank", label: "Bank & Cash", icon: Landmark },
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="space-y-5">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 no-print">
         <div>
-          <div className="flex items-center gap-2">
-            <span className="p-2 rounded-xl bg-orange-100 text-[#FF6600]">
-              <BookOpen className="w-5 h-5" />
-            </span>
-            <h1 className="text-2xl font-black text-gray-900 tracking-tight">
-              Double-Entry Financial Ledgers
-            </h1>
+          <h1 className="text-2xl font-black text-gray-900 flex items-center gap-2">
+            <BookOpen className="w-6 h-6 text-[#FF6600]" /> Ledgers
+          </h1>
+          <p className="text-sm text-gray-500 mt-1">
+            Vendor, client and bank books in the client print format — opening balance, every
+            voucher line, running CR/DB balance.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {tab === "vendor" && selectedVendor && (
+            <button
+              onClick={() => openMoneyForm("vendor_payment")}
+              className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-colors"
+            >
+              <ArrowUpCircle className="w-4 h-4" /> Record Payment
+            </button>
+          )}
+          {tab === "client" && selectedSite && (
+            <button
+              onClick={() => openMoneyForm("client_receipt")}
+              className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-colors"
+            >
+              <ArrowDownCircle className="w-4 h-4" /> Record Receipt
+            </button>
+          )}
+          {tab === "bank" && (
+            <>
+              <button
+                onClick={() => openMoneyForm("other_in")}
+                className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-emerald-700 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 rounded-xl transition-colors"
+              >
+                <ArrowDownCircle className="w-4 h-4" /> Other In
+              </button>
+              <button
+                onClick={() => openMoneyForm("other_out")}
+                className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-colors"
+              >
+                <ArrowUpCircle className="w-4 h-4" /> Other Out
+              </button>
+            </>
+          )}
+          <button
+            onClick={exportCsv}
+            disabled={!result}
+            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-gray-700 bg-white hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-xl transition-colors disabled:opacity-50"
+          >
+            <Download className="w-4 h-4" /> CSV
+          </button>
+          <button
+            onClick={() => window.print()}
+            className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-gray-700 bg-white hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-xl transition-colors"
+          >
+            <Printer className="w-4 h-4" /> Print / PDF
+          </button>
+        </div>
+      </div>
+
+      {notice && (
+        <div className="no-print flex items-center gap-2 px-4 py-3 text-sm font-semibold text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-xl">
+          <CheckCircle2 className="w-4 h-4 shrink-0" /> {notice}
+          <button
+            onClick={() => setNotice("")}
+            className="ml-auto p-1 text-emerald-600 hover:text-emerald-800"
+            aria-label="Dismiss"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      <div className="no-print flex flex-wrap gap-2">
+        {tabs.map(({ id, label, icon: Icon }) => (
+          <button
+            key={id}
+            onClick={() => {
+              setTab(id);
+              setPartySearch("");
+            }}
+            className={`inline-flex items-center gap-2 px-4 min-h-[44px] text-sm font-bold rounded-xl border transition-colors ${
+              tab === id
+                ? "bg-[#181B20] text-white border-[#181B20]"
+                : "bg-white text-gray-700 border-gray-200 hover:bg-orange-50 hover:text-[#FF6600]"
+            }`}
+          >
+            <Icon className={`w-4 h-4 ${tab === id ? "text-[#FF6600]" : ""}`} /> {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="grid lg:grid-cols-[300px_1fr] gap-5 items-start">
+        {/* Party picker */}
+        <div className="no-print bg-white rounded-2xl border border-gray-200 card-shadow overflow-hidden">
+          <div className="p-3 border-b border-gray-100">
+            <div className="relative">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+              <input
+                value={partySearch}
+                onChange={(e) => setPartySearch(e.target.value)}
+                placeholder={
+                  tab === "vendor"
+                    ? "Search vendor / code…"
+                    : tab === "client"
+                      ? "Search factory / client…"
+                      : "Search account…"
+                }
+                className="w-full pl-9 pr-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] min-h-[44px]"
+              />
+            </div>
           </div>
-          <p className="text-xs text-gray-500 mt-1">
-            General Journal postings, Chart of Accounts, and Trial Balance in Pakistani Rupees (PKR)
+          <div className="max-h-[520px] overflow-y-auto divide-y divide-gray-50">
+            {tab === "vendor" &&
+              visibleVendors.map((v) => (
+                <button
+                  key={v.id}
+                  onClick={() => setVendorId(v.id)}
+                  className={`w-full text-left px-4 py-3 min-h-[44px] transition-colors ${
+                    v.id === vendorId
+                      ? "bg-[#FFF4ED] border-l-4 border-[#FF6600]"
+                      : "hover:bg-gray-50 border-l-4 border-transparent"
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-gray-900 truncate">{v.name}</span>
+                    {balanceBadge(DemoStore.vendorBalance(v.id), "CR")}
+                  </span>
+                  <span className="text-[11px] text-gray-500">
+                    Code {v.code} · {v.city}
+                    {v.status === "inactive" ? " · inactive" : ""}
+                  </span>
+                </button>
+              ))}
+            {tab === "client" &&
+              visibleSites.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => setSiteId(s.id)}
+                  className={`w-full text-left px-4 py-3 min-h-[44px] transition-colors ${
+                    s.id === siteId
+                      ? "bg-[#FFF4ED] border-l-4 border-[#FF6600]"
+                      : "hover:bg-gray-50 border-l-4 border-transparent"
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-gray-900 truncate">{s.name}</span>
+                    {balanceBadge(DemoStore.clientBalance(s.id), "DB")}
+                  </span>
+                  <span className="text-[11px] text-gray-500">
+                    Code {s.code} · {s.city}
+                    {s.status === "inactive" ? " · inactive" : ""}
+                  </span>
+                </button>
+              ))}
+            {tab === "bank" &&
+              visibleAccounts.map((a) => (
+                <button
+                  key={a.id}
+                  onClick={() => setAccountId(a.id)}
+                  className={`w-full text-left px-4 py-3 min-h-[44px] transition-colors ${
+                    a.id === accountId
+                      ? "bg-[#FFF4ED] border-l-4 border-[#FF6600]"
+                      : "hover:bg-gray-50 border-l-4 border-transparent"
+                  }`}
+                >
+                  <span className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-bold text-gray-900 truncate">{a.name}</span>
+                    {balanceBadge(DemoStore.accountBalance(a.id), "DB")}
+                  </span>
+                  <span className="text-[11px] text-gray-500">
+                    Code {a.code} · {a.kind === "bank" ? a.accountNo : "Cash in hand"}
+                  </span>
+                </button>
+              ))}
+            {((tab === "vendor" && visibleVendors.length === 0) ||
+              (tab === "client" && visibleSites.length === 0) ||
+              (tab === "bank" && visibleAccounts.length === 0)) && (
+              <p className="px-4 py-8 text-center text-sm text-gray-500">
+                No match for “{partySearch}”.
+              </p>
+            )}
+          </div>
+          <p className="px-4 py-2.5 text-[11px] text-gray-400 border-t border-gray-100">
+            {tab === "vendor"
+              ? "CR = amount payable to vendor."
+              : tab === "client"
+                ? "DB = amount receivable from factory client."
+                : "DB = balance in bank / cash."}
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => window.print()}
-            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors shadow-2xs"
-          >
-            <Printer className="w-3.5 h-3.5" />
-            <span>Print Ledger</span>
-          </button>
-          <button
-            onClick={() => setIsNewJvOpen(true)}
-            className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#181B20] hover:bg-black rounded-xl transition-colors shadow-sm"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Post Journal Voucher</span>
-          </button>
-        </div>
-      </div>
-
-      {/* Toast alert */}
-      {successToast && (
-        <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl flex items-center gap-2 text-xs font-bold animate-in fade-in duration-200">
-          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-          <span>{successToast}</span>
-        </div>
-      )}
-
-      {/* Top Financial KPI Metrics */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Total Posted Debits
-            </div>
-            <div className="text-2xl font-black text-gray-900 font-mono tracking-tight mt-1">
-              Rs. {totalDebitSum.toLocaleString("en-PK")}
-            </div>
-            <div className="text-[11px] text-gray-400 mt-0.5">{journalEntries.length} posted vouchers</div>
-          </div>
-          <div className="w-11 h-11 rounded-2xl bg-orange-50 border border-orange-100 flex items-center justify-center text-[#FF6600]">
-            <BookOpen className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Total Posted Credits
-            </div>
-            <div className="text-2xl font-black text-gray-900 font-mono tracking-tight mt-1">
-              Rs. {totalCreditSum.toLocaleString("en-PK")}
-            </div>
-            <div className="text-[11px] text-gray-400 mt-0.5">{journalEntries.length} double-entry legs</div>
-          </div>
-          <div className="w-11 h-11 rounded-2xl bg-sky-50 border border-sky-100 flex items-center justify-center text-sky-600">
-            <DollarSign className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Trial Balance Status
-            </div>
-            <div className={`text-lg font-black tracking-tight mt-1 flex items-center gap-1.5 ${tbBalanced ? "text-emerald-600" : "text-rose-600"}`}>
-              <CheckCircle2 className="w-5 h-5" />
-              <span>{tbBalanced ? "In Equilibrium" : "Out of Balance"}</span>
-            </div>
-            <div className="text-[11px] text-gray-500 font-semibold mt-0.5">
-              {tbBalanced
-                ? `Dr Rs. ${tbDebitTotal.toLocaleString("en-PK")} = Cr Rs. ${tbCreditTotal.toLocaleString("en-PK")}`
-                : `Difference: Rs. ${tbDifference.toLocaleString("en-PK")} (Dr ${tbDebitTotal.toLocaleString("en-PK")} vs Cr ${tbCreditTotal.toLocaleString("en-PK")})`}
-            </div>
-          </div>
-          <div className="w-11 h-11 rounded-2xl bg-emerald-50 border border-emerald-100 flex items-center justify-center text-emerald-600">
-            <ShieldCheck className="w-5 h-5" />
-          </div>
-        </div>
-
-        <div className="bg-white p-5 rounded-2xl border border-gray-200/80 shadow-sm flex items-center justify-between">
-          <div>
-            <div className="text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-              Chart of Accounts
-            </div>
-            <div className="text-2xl font-black text-gray-900 font-mono tracking-tight mt-1">
-              {accounts.length} Active Codes
-            </div>
-            <div className="text-[11px] text-purple-600 font-medium mt-0.5">5 Balance Sheet Classes</div>
-          </div>
-          <div className="w-11 h-11 rounded-2xl bg-purple-50 border border-purple-100 flex items-center justify-center text-purple-600">
-            <Building2 className="w-5 h-5" />
-          </div>
-        </div>
-      </div>
-
-      {/* Navigation Tabs */}
-      <div className="flex items-center gap-2 border-b border-gray-200 overflow-x-auto pb-px">
-        <button
-          onClick={() => setActiveTab("JOURNAL")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "JOURNAL"
-              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
-              : "border-transparent text-gray-600 hover:text-gray-900"
-          }`}
-        >
-          <Receipt className="w-4 h-4" />
-          <span>General Journal Vouchers ({journalEntries.length})</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("ACCOUNTS")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "ACCOUNTS"
-              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
-              : "border-transparent text-gray-600 hover:text-gray-900"
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Chart of Accounts & Ledger Statement</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("TRIAL_BALANCE")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "TRIAL_BALANCE"
-              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
-              : "border-transparent text-gray-600 hover:text-gray-900"
-          }`}
-        >
-          <ShieldCheck className="w-4 h-4" />
-          <span>Trial Balance Audit</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("VENDORS")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "VENDORS"
-              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
-              : "border-transparent text-gray-600 hover:text-gray-900"
-          }`}
-        >
-          <Truck className="w-4 h-4" />
-          <span>Vendor Ledgers</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("CLIENTS")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "CLIENTS"
-              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
-              : "border-transparent text-gray-600 hover:text-gray-900"
-          }`}
-        >
-          <Users className="w-4 h-4" />
-          <span>Client Ledgers</span>
-        </button>
-
-        <button
-          onClick={() => setActiveTab("BANK")}
-          className={`flex items-center gap-2 px-4 py-2.5 text-xs font-bold whitespace-nowrap border-b-2 transition-all ${
-            activeTab === "BANK"
-              ? "border-[#FF6600] text-[#FF6600] bg-orange-50/40 rounded-t-xl"
-              : "border-transparent text-gray-600 hover:text-gray-900"
-          }`}
-        >
-          <Building2 className="w-4 h-4" />
-          <span>Bank &amp; Cash Statements</span>
-        </button>
-      </div>
-
-      {/* TAB 1: GENERAL JOURNAL VOUCHERS */}
-      {activeTab === "JOURNAL" && (
-        <div className="space-y-4">
-          {/* Controls & Filter Bar */}
-          <div className="bg-white p-3.5 rounded-2xl border border-gray-200/80 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-3">
-            <div className="relative w-full sm:w-80">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+        <div className="space-y-5 min-w-0">
+          {/* Date range */}
+          <div className="no-print bg-white rounded-2xl border border-gray-200 card-shadow p-4 flex flex-wrap items-end gap-3">
+            <div>
+              <label className={labelCls} htmlFor="ledger-from">
+                From
+              </label>
               <input
-                type="text"
-                placeholder="Search voucher #, narration, accounts..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-8 pr-3 py-1.5 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
+                id="ledger-from"
+                type="date"
+                value={from}
+                max={to || undefined}
+                onChange={(e) => {
+                  setFrom(e.target.value);
+                  setPreset("all");
+                }}
+                className="px-3 py-2 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] min-h-[44px]"
               />
             </div>
-
-            <div className="flex items-center gap-2 w-full sm:w-auto">
-              <span className="text-[11px] font-bold text-gray-400">Source:</span>
-              <select
-                value={sourceTypeFilter}
-                onChange={(e) => setSourceTypeFilter(e.target.value)}
-                className="px-3 py-1.5 text-xs font-semibold border border-gray-200 rounded-xl bg-white focus:outline-none focus:border-[#FF6600]"
-              >
-                <option value="All">All Source Documents</option>
-                <option value="Fuel Delivery">Fuel Delivery Postings</option>
-                <option value="Payroll Disbursement">Workforce Salaries</option>
-                <option value="Steam Invoice">Commercial Steam Billing</option>
-                <option value="Maintenance PO">Maintenance & Spares</option>
-                <option value="General Voucher">Payment & Bank Vouchers</option>
-              </select>
+            <div>
+              <label className={labelCls} htmlFor="ledger-to">
+                To
+              </label>
+              <input
+                id="ledger-to"
+                type="date"
+                value={to}
+                min={from || undefined}
+                onChange={(e) => {
+                  setTo(e.target.value);
+                  setPreset("all");
+                }}
+                className="px-3 py-2 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] min-h-[44px]"
+              />
             </div>
+            <div className="flex flex-wrap gap-1.5 pb-0.5">
+              {PRESETS.map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => applyPreset(p.id)}
+                  className={`px-3 min-h-[44px] text-xs font-bold rounded-lg border transition-colors ${
+                    preset === p.id && (p.id === "all" ? !from && !to : true)
+                      ? "bg-[#FF6600] text-white border-[#FF6600]"
+                      : "bg-white text-gray-700 border-gray-200 hover:bg-orange-50 hover:text-[#FF6600]"
+                  }`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+            <span className="ml-auto inline-flex items-center gap-1.5 text-xs text-gray-500 pb-3">
+              <CalendarRange className="w-4 h-4 text-[#FF6600]" />
+              {from || to
+                ? `${from ? dmy(from) : "Start"} — ${to ? dmy(to) : "Today"}`
+                : "Full ledger from opening"}
+            </span>
           </div>
 
-          {/* Journal Entries Table */}
-          <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm overflow-hidden">
+          {/* Printable ledger */}
+          <div className="print-area bg-white rounded-2xl border border-gray-200 card-shadow overflow-hidden">
+            <div className="px-5 pt-5 pb-4 border-b-2 border-gray-900">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-black uppercase tracking-widest text-[#FF6600]">
+                    {companyName || "Stoker Boilers"}
+                  </p>
+                  <h2 className="text-xl font-black text-gray-900 mt-0.5">{ledgerTitle}</h2>
+                  <p className="text-sm text-gray-600 mt-1">
+                    <span className="font-bold text-gray-900">{partyName || "—"}</span>
+                    {partyCode && <span> · Code {partyCode}</span>}
+                    {partyPhone && (
+                      <span className="inline-flex items-center gap-1 ml-2">
+                        <Phone className="w-3.5 h-3.5 text-gray-400" />
+                        {tab === "bank" ? `A/C ${partyPhone}` : partyPhone}
+                      </span>
+                    )}
+                    {tab === "client" && selectedSite && (
+                      <span className="block text-xs text-gray-500 mt-0.5">
+                        {selectedSite.clientName} · {selectedSite.city} · Foreman{" "}
+                        {selectedSite.foremanName}
+                      </span>
+                    )}
+                    {tab === "vendor" && selectedVendor && (
+                      <span className="block text-xs text-gray-500 mt-0.5">
+                        {selectedVendor.city} · Usual rate Rs. {rs0(selectedVendor.usualRatePerMond)}{" "}
+                        / Mond
+                      </span>
+                    )}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
+                    Closing Balance
+                  </p>
+                  <p className="text-2xl font-black text-gray-900 font-mono tracking-tight">
+                    {result ? `Rs. ${rs2(Math.abs(result.closingBalance))}` : "—"}{" "}
+                    <span
+                      className={
+                        result?.closingType === "CR"
+                          ? "text-emerald-600 text-base"
+                          : "text-[#FF6600] text-base"
+                      }
+                    >
+                      {result?.closingType ?? ""}
+                    </span>
+                  </p>
+                  <p className="text-xs text-gray-500">
+                    {from || to
+                      ? `${from ? dmy(from) : "Start"} to ${to ? dmy(to) : dmy(todayIso())}`
+                      : "From opening to date"}
+                  </p>
+                </div>
+              </div>
+            </div>
+
             <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#F8F9FB] border-b border-gray-200/80 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
-                  <tr>
-                    <th className="py-3.5 px-4">Voucher No & Date</th>
-                    <th className="py-3.5 px-4">Source Document</th>
-                    <th className="py-3.5 px-4">Narration / Description</th>
-                    <th className="py-3.5 px-4">Debit Account (Dr)</th>
-                    <th className="py-3.5 px-4">Credit Account (Cr)</th>
-                    <th className="py-3.5 px-4 text-right">Amount (PKR)</th>
-                    <th className="py-3.5 px-4 text-center">Audit Check</th>
+              <table className="w-full text-left text-xs min-w-[860px]">
+                <thead className="sticky top-0 bg-gray-50">
+                  <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
+                    <th className="py-3 px-4 font-bold whitespace-nowrap">Date</th>
+                    <th className="py-3 px-4 font-bold">Particular</th>
+                    <th className="py-3 px-3 font-bold whitespace-nowrap">B.#</th>
+                    <th className="py-3 px-3 font-bold whitespace-nowrap">V.#</th>
+                    <th className="py-3 px-4 font-bold text-right whitespace-nowrap">
+                      Qty{qtyUnitLabel ? ` (${qtyUnitLabel})` : ""}
+                    </th>
+                    <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Rate</th>
+                    <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Debit</th>
+                    <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Credit</th>
+                    <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Balance</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
-                  {filteredEntries.map((je) => (
-                    <tr key={je.id} className="hover:bg-gray-50/80 transition-colors">
-                      <td className="py-3 px-4">
-                        <div className="font-mono font-bold text-gray-900">{je.entryNo}</div>
-                        <div className="text-[10px] text-gray-400 font-medium flex items-center gap-1 mt-0.5">
-                          <Calendar className="w-3 h-3 text-gray-400" />
-                          <span>{je.date}</span>
-                        </div>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <span className="font-semibold text-gray-800 text-[11px] block">{je.sourceDoc}</span>
-                        <span className="text-[10px] text-[#FF6600] font-bold">{je.sourceType}</span>
-                      </td>
-
-                      <td className="py-3 px-4 text-gray-700 font-medium max-w-xs">
-                        <div className="line-clamp-2">{je.narration}</div>
-                        <div className="text-[9px] text-gray-400 mt-0.5">Posted by: {je.postedBy}</div>
-                      </td>
-
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-gray-900 flex items-center gap-1">
-                          <span className="font-mono text-[10px] text-emerald-700 bg-emerald-50 px-1 rounded border border-emerald-200">
-                            {je.debitAccountCode}
+                  {displayRows.map((row, idx) => {
+                    if (row.kind === "subtotal") {
+                      return (
+                        <tr key={`sub-${idx}`} className="bg-[#FFF4ED] font-bold text-gray-900">
+                          <td className="py-2.5 px-4 whitespace-nowrap font-mono">{dmy(row.date)}</td>
+                          <td className="py-2.5 px-4" colSpan={3}>
+                            {row.label}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono">
+                            {row.qty !== undefined ? qty3(row.qty) : ""}
+                          </td>
+                          <td className="py-2.5 px-4" />
+                          <td className="py-2.5 px-4 text-right font-mono">
+                            {row.amountSide === "debit" && row.amount !== undefined
+                              ? rs2(row.amount)
+                              : ""}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono">
+                            {row.amountSide === "credit" && row.amount !== undefined
+                              ? rs2(row.amount)
+                              : ""}
+                          </td>
+                          <td className="py-2.5 px-4" />
+                        </tr>
+                      );
+                    }
+                    const line = row.line;
+                    if (!line) return null;
+                    const isOpening = line.voucherNo.startsWith("OV");
+                    return (
+                      <tr
+                        key={`${line.refId ?? line.voucherNo}-${idx}`}
+                        className={
+                          isOpening
+                            ? "bg-gray-50 font-semibold"
+                            : idx % 2 === 1
+                              ? "bg-gray-50/60"
+                              : ""
+                        }
+                      >
+                        <td className="py-2.5 px-4 whitespace-nowrap font-mono text-gray-700">
+                          {dmy(line.date)}
+                        </td>
+                        <td className="py-2.5 px-4 text-gray-900">{line.particular}</td>
+                        <td className="py-2.5 px-3 font-mono text-gray-500 whitespace-nowrap">
+                          {line.bookNo || "—"}
+                        </td>
+                        <td className="py-2.5 px-3 font-mono font-bold text-gray-700 whitespace-nowrap">
+                          {line.voucherNo}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono text-gray-900">
+                          {line.qty === null ? "—" : qty3(line.qty)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono text-gray-700">
+                          {line.rate === null ? "—" : rs2(line.rate)}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono text-gray-900">
+                          {line.debit ? rs2(line.debit) : "—"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono text-gray-900">
+                          {line.credit ? rs2(line.credit) : "—"}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono font-bold text-gray-900 whitespace-nowrap">
+                          {rs2(Math.abs(line.balance))}{" "}
+                          <span
+                            className={
+                              line.balanceType === "CR" ? "text-emerald-600" : "text-[#FF6600]"
+                            }
+                          >
+                            {line.balanceType}
                           </span>
-                          <span className="line-clamp-1">{je.debitAccountName}</span>
-                        </div>
-                        <div className="font-mono font-bold text-emerald-700 text-[11px] mt-0.5">
-                          Dr: Rs. {je.debitAmount.toLocaleString("en-PK")}
-                        </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {(!result || result.lines.length === 0) && (
+                    <tr>
+                      <td colSpan={9} className="py-10 text-center text-sm text-gray-500">
+                        No ledger lines in this period.
                       </td>
-
-                      <td className="py-3 px-4">
-                        <div className="font-bold text-gray-800 flex items-center gap-1">
-                          <span className="font-mono text-[10px] text-sky-700 bg-sky-50 px-1 rounded border border-sky-200">
-                            {je.creditAccountCode}
-                          </span>
-                          <span className="line-clamp-1">{je.creditAccountName}</span>
-                        </div>
-                        <div className="font-mono font-bold text-sky-700 text-[11px] mt-0.5">
-                          Cr: Rs. {je.creditAmount.toLocaleString("en-PK")}
-                        </div>
+                    </tr>
+                  )}
+                </tbody>
+                {result && result.lines.length > 0 && (
+                  <tfoot>
+                    <tr className="border-t-2 border-gray-900 bg-gray-50 font-black text-gray-900">
+                      <td className="py-3 px-4" colSpan={4}>
+                        Total
                       </td>
-
-                      <td className="py-3 px-4 text-right font-mono font-black text-sm text-gray-900">
-                        Rs. {je.debitAmount.toLocaleString("en-PK")}
+                      <td className="py-3 px-4 text-right font-mono">
+                        {result.totalQty ? qty3(result.totalQty) : "—"}
                       </td>
-
-                      <td className="py-3 px-4 text-center">
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                          <CheckCircle2 className="w-3 h-3 text-emerald-600" />
-                          <span>Balanced</span>
+                      <td className="py-3 px-4" />
+                      <td className="py-3 px-4 text-right font-mono">{rs2(result.totalDebit)}</td>
+                      <td className="py-3 px-4 text-right font-mono">{rs2(result.totalCredit)}</td>
+                      <td className="py-3 px-4 text-right font-mono whitespace-nowrap">
+                        {rs2(Math.abs(result.closingBalance))}{" "}
+                        <span
+                          className={
+                            result.closingType === "CR" ? "text-emerald-600" : "text-[#FF6600]"
+                          }
+                        >
+                          {result.closingType}
                         </span>
                       </td>
                     </tr>
-                  ))}
-                </tbody>
+                  </tfoot>
+                )}
               </table>
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* TAB 2: CHART OF ACCOUNTS & GENERAL LEDGER STATEMENT */}
-      {activeTab === "ACCOUNTS" && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Column: Chart of Accounts List */}
-          <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-4 space-y-3">
-            <div className="flex items-center justify-between pb-2 border-b border-gray-100">
-              <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">
-                Chart of Accounts ({accounts.length})
-              </span>
-              <span className="text-[10px] text-gray-400">Click to inspect</span>
-            </div>
-
-            <div className="space-y-1.5 max-h-[620px] overflow-y-auto pr-1">
-              {accounts.map((acc) => {
-                const isSelected = acc.code === selectedAccountCode;
-                return (
-                  <button
-                    key={acc.code}
-                    onClick={() => setSelectedAccountCode(acc.code)}
-                    className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2 ${
-                      isSelected
-                        ? "bg-orange-50 border-orange-300 shadow-2xs"
-                        : "bg-gray-50/60 hover:bg-white border-gray-200/80"
-                    }`}
+            {/* Ledger Summary strip */}
+            <div className="border-t border-gray-200 px-5 py-4">
+              <h3 className="text-[11px] font-black uppercase tracking-widest text-gray-500 mb-3">
+                Ledger Summary
+              </h3>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {summaryCells.map((cell) => (
+                  <div
+                    key={cell.label}
+                    className="bg-gray-50 rounded-xl px-3 py-2.5 border border-gray-100"
                   >
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono font-bold text-xs px-1.5 py-0.5 rounded bg-white text-gray-900 border border-gray-200">
-                          {acc.code}
-                        </span>
-                        <span className="font-bold text-xs text-gray-900 line-clamp-1">{acc.name}</span>
-                      </div>
-                      <div className="flex items-center gap-2 mt-1">
-                        <span className="text-[10px] text-gray-500 font-semibold">{acc.category}</span>
-                        <span className="text-[9px] text-gray-400 font-mono">({acc.normalBalance} Normal)</span>
-                      </div>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <div className="font-mono font-black text-xs text-gray-900">
-                        Rs. {acc.balance.toLocaleString("en-PK")}
-                      </div>
-                      <span className={`text-[9px] font-bold uppercase ${
-                        acc.normalBalance === "Debit" ? "text-emerald-600" : "text-sky-600"
-                      }`}>
-                        {acc.normalBalance}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* Right Column: Detailed Account Ledger Statement */}
-          <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-200/80 shadow-sm p-6 space-y-4">
-            {activeAccount && (
-              <>
-                {/* Account Summary Header */}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 gap-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono font-black text-sm px-2 py-0.5 rounded bg-orange-100 text-[#FF6600]">
-                        Account #{activeAccount.code}
-                      </span>
-                      <span className="text-xs font-bold text-gray-500">{activeAccount.type} • {activeAccount.category}</span>
-                    </div>
-                    <h2 className="text-lg font-black text-gray-900 mt-1">{activeAccount.name}</h2>
-                    <p className="text-xs text-gray-500">{activeAccount.description}</p>
-                  </div>
-
-                  <div className="text-right bg-orange-50/60 p-3 rounded-2xl border border-orange-100 shrink-0">
-                    <span className="text-[10px] font-bold text-gray-400 uppercase block">Current Ending Balance</span>
-                    <span className="text-xl font-black text-gray-900 font-mono">
-                      Rs. {activeAccount.balance.toLocaleString("en-PK")}
-                    </span>
-                    <span className="text-[10px] text-[#FF6600] font-bold block">{activeAccount.normalBalance} Balance</span>
-                  </div>
-                </div>
-
-                {/* Account Transactions Statement */}
-                <div>
-                  <div className="flex items-center justify-between pb-2 text-xs font-bold text-gray-700">
-                    <span>Account Activity Ledger ({accountEntries.length} Postings)</span>
-                    <span className="text-[10px] text-gray-400">Chronological Audit Trail</span>
-                  </div>
-
-                  {accountEntries.length === 0 ? (
-                    <div className="p-8 text-center text-xs text-gray-500 border border-dashed rounded-xl">
-                      No journal vouchers posted to this account yet in the current period.
-                    </div>
-                  ) : (
-                    <div className="border border-gray-200 rounded-xl overflow-x-auto">
-                      <table className="w-full text-left text-xs">
-                        <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase">
-                          <tr>
-                            <th className="py-2.5 px-3">Date & Ref</th>
-                            <th className="py-2.5 px-3">Narration / Contra Account</th>
-                            <th className="py-2.5 px-3 text-right">Debit (Dr)</th>
-                            <th className="py-2.5 px-3 text-right">Credit (Cr)</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-gray-100 font-mono text-[11px]">
-                          <tr className="bg-gray-50/70">
-                            <td className="py-2.5 px-3 font-sans font-bold text-gray-700" colSpan={2}>
-                              Opening Balance (brought forward)
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-extrabold text-gray-900" colSpan={2}>
-                              Rs. {statementOpening.toLocaleString("en-PK")} {activeAccount?.normalBalance === "Debit" ? "Dr" : "Cr"}
-                            </td>
-                          </tr>
-                          {accountEntries.map((je) => {
-                            const isDr = je.debitAccountCode === activeAccount.code;
-                            const contraName = isDr ? je.creditAccountName : je.debitAccountName;
-                            const contraCode = isDr ? je.creditAccountCode : je.debitAccountCode;
-
-                            return (
-                              <tr key={je.id} className="hover:bg-gray-50/80 transition-colors">
-                                <td className="py-2.5 px-3">
-                                  <div className="font-bold text-gray-900">{je.date}</div>
-                                  <div className="text-[10px] text-gray-400">{je.entryNo}</div>
-                                </td>
-
-                                <td className="py-2.5 px-3 font-sans">
-                                  <div className="font-semibold text-gray-800 text-xs">{je.narration}</div>
-                                  <div className="text-[10px] text-gray-500 flex items-center gap-1 mt-0.5">
-                                    <span>Contra A/C:</span>
-                                    <span className="font-mono font-bold text-gray-700">{contraCode} - {contraName}</span>
-                                  </div>
-                                </td>
-
-                                <td className="py-2.5 px-3 text-right font-extrabold text-emerald-700">
-                                  {isDr ? `Rs. ${je.debitAmount.toLocaleString("en-PK")}` : "—"}
-                                </td>
-
-                                <td className="py-2.5 px-3 text-right font-extrabold text-sky-700">
-                                  {!isDr ? `Rs. ${je.creditAmount.toLocaleString("en-PK")}` : "—"}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                          <tr className="bg-gray-50/70">
-                            <td className="py-2.5 px-3 font-sans font-bold text-gray-700" colSpan={2}>
-                              Closing Balance (per Chart of Accounts)
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-extrabold text-gray-900" colSpan={2}>
-                              Rs. {activeAccount?.balance.toLocaleString("en-PK")} {activeAccount?.normalBalance === "Debit" ? "Dr" : "Cr"}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: TRIAL BALANCE AUDIT */}
-      {activeTab === "TRIAL_BALANCE" && (
-        <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-6 space-y-6">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-200 gap-3">
-            <div>
-              <span className="text-[11px] font-bold text-[#FF6600] uppercase tracking-wider block">
-                Stoker Boilers Fleet Commercial Operations
-              </span>
-              <h2 className="text-xl font-black text-gray-900 mt-0.5">
-                Trial Balance (Double-Entry Verification)
-              </h2>
-              <p className="text-xs text-gray-500">
-                Period Ending: October 2026 • Currency: Pakistani Rupees (PKR) • Generated per IFRS Standards
-              </p>
-            </div>
-
-            <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-2xl flex items-center gap-3">
-              <ShieldCheck className="w-8 h-8 text-emerald-600 shrink-0" />
-              <div>
-                <span className="text-xs font-black text-emerald-800 block">{tbBalanced ? "Verified In Equilibrium" : "Out of Balance"}</span>
-                <span className="text-[11px] text-emerald-700">{tbBalanced ? "Total Debits Exactly Equal Total Credits" : `Debits and credits differ by Rs. ${tbDifference.toLocaleString("en-PK")} — investigate before closing the period.`}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Trial Balance Table */}
-          <div className="border border-gray-200 rounded-2xl overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[11px] font-bold text-gray-600 uppercase">
-                <tr>
-                  <th className="py-3 px-4">Account Code</th>
-                  <th className="py-3 px-4">Account Title</th>
-                  <th className="py-3 px-4">Classification</th>
-                  <th className="py-3 px-4 text-right">Debit Balance (Dr PKR)</th>
-                  <th className="py-3 px-4 text-right">Credit Balance (Cr PKR)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100">
-                {accounts.map((acc) => {
-                  const isDebitNormal = acc.normalBalance === "Debit";
-                  return (
-                    <tr key={acc.code} className="hover:bg-gray-50/80 transition-colors">
-                      <td className="py-2.5 px-4 font-mono font-bold text-gray-900">{acc.code}</td>
-                      <td className="py-2.5 px-4 font-bold text-gray-800">{acc.name}</td>
-                      <td className="py-2.5 px-4">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-gray-100 text-gray-700">
-                          {acc.type}
-                        </span>
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono font-extrabold text-gray-900">
-                        {isDebitNormal ? `Rs. ${acc.balance.toLocaleString("en-PK")}` : "—"}
-                      </td>
-                      <td className="py-2.5 px-4 text-right font-mono font-extrabold text-gray-900">
-                        {!isDebitNormal ? `Rs. ${acc.balance.toLocaleString("en-PK")}` : "—"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-              <tfoot className="bg-[#F8F9FB] border-t-2 border-gray-300 text-xs font-mono font-black">
-                <tr>
-                  <td colSpan={3} className="py-3.5 px-4 text-right uppercase font-sans font-extrabold text-gray-900">
-                    Grand Totals:
-                  </td>
-                  <td className="py-3.5 px-4 text-right text-emerald-700 text-sm">
-                    Rs. {accounts.filter(a => a.normalBalance === "Debit").reduce((s, a) => s + a.balance, 0).toLocaleString("en-PK")}
-                  </td>
-                  <td className="py-3.5 px-4 text-right text-sky-700 text-sm">
-                    Rs. {accounts.filter(a => a.normalBalance === "Credit").reduce((s, a) => s + a.balance, 0).toLocaleString("en-PK")}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: VENDOR LEDGERS */}
-      {activeTab === "VENDORS" && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-4 space-y-3">
-            <div className="pb-2 border-b border-gray-100">
-              <span className="text-xs font-bold text-gray-700 uppercase tracking-wider">Fuel Vendors ({suppliers.length})</span>
-              <p className="text-[11px] text-gray-400 mt-0.5">Pick a vendor to see everything we bought from them and everything we paid.</p>
-            </div>
-            <div className="space-y-1.5">
-              {suppliers.map((sup) => {
-                const owed = DemoStore.getVendorOutstanding(sup.id);
-                const isSel = activeSupplier?.id === sup.id;
-                return (
-                  <button
-                    key={sup.id}
-                    onClick={() => setSelectedVendorId(sup.id)}
-                    className={`w-full text-left p-3 rounded-xl border transition-all flex items-center justify-between gap-2 ${
-                      isSel ? "bg-orange-50 border-orange-300 shadow-2xs" : "bg-gray-50/60 hover:bg-white border-gray-200/80"
-                    }`}
-                  >
-                    <div>
-                      <div className="font-bold text-xs text-gray-900">{sup.name}</div>
-                      <div className="text-[10px] text-gray-500 font-semibold mt-0.5">
-                        {sup.category} · usual rate {sup.defaultRatePerTon ? `${fmtRs(sup.defaultRatePerTon)}/t` : "—"}
-                      </div>
-                    </div>
-                    <div className="text-right shrink-0">
-                      <div className="font-mono font-black text-xs text-gray-900">{fmtRs(owed)}</div>
-                      <span className="text-[9px] font-bold uppercase text-amber-600">We owe</span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="lg:col-span-2 bg-white rounded-2xl border border-gray-200/80 shadow-sm p-6 space-y-4">
-            {activeSupplier && (
-              <>
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 gap-3">
-                  <div>
-                    <h2 className="text-lg font-black text-gray-900">{activeSupplier.name} — Vendor Ledger</h2>
-                    <p className="text-xs text-gray-500">
-                      Every approved load we took from them, every payment we made. Pending field entries appear only after the office approves them.
+                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                      {cell.label}
+                    </p>
+                    <p
+                      className="text-sm font-black text-gray-900 font-mono mt-0.5 truncate"
+                      title={cell.value}
+                    >
+                      {cell.value}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      onClick={() => window.print()}
-                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
-                    >
-                      <Printer className="w-3.5 h-3.5" /> Print
-                    </button>
-                    <button
-                      onClick={() =>
-                        downloadCsv(`vendor-ledger-${activeSupplier.id}.csv`, [
-                          ["Date", "Ref", "Description", "Detail", "Amount (Rs.)", "Balance Owed (Rs.)"],
-                          ...vendorStatement.map((r) => [r.date, r.ref, r.desc, r.detail ?? "", String(r.amount), String(r.balance)]),
-                        ])
-                      }
-                      className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
-                    >
-                      <Download className="w-3.5 h-3.5" /> CSV
-                    </button>
-                    <button
-                      onClick={() => setPayingSupplier(activeSupplier)}
-                      className="flex items-center gap-1.5 px-4 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#e05a00] rounded-xl"
-                    >
-                      <DollarSign className="w-3.5 h-3.5" /> Record Payment
-                    </button>
-                  </div>
-                </div>
-
-                {vendorStatement.length === 0 ? (
-                  <div className="p-8 text-center text-xs text-gray-500 border border-dashed rounded-xl">
-                    No approved loads or payments for this vendor yet.
-                  </div>
-                ) : (
-                  <div className="border border-gray-200 rounded-xl overflow-x-auto">
-                    <table className="w-full text-left text-xs">
-                      <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase">
-                        <tr>
-                          <th className="py-2.5 px-3">Date &amp; Ref</th>
-                          <th className="py-2.5 px-3">Load / Payment</th>
-                          <th className="py-2.5 px-3 text-right">Load Amount</th>
-                          <th className="py-2.5 px-3 text-right">Paid</th>
-                          <th className="py-2.5 px-3 text-right">Balance Owed</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-gray-100">
-                        {vendorStatement.map((r, idx) => (
-                          <tr key={idx} className="hover:bg-gray-50/80">
-                            <td className="py-2.5 px-3">
-                              <div className="font-bold text-gray-900">{r.date}</div>
-                              <div className="text-[10px] text-gray-400 font-mono">{r.ref}</div>
-                            </td>
-                            <td className="py-2.5 px-3">
-                              <div className="font-semibold text-gray-800">{r.desc}</div>
-                              {r.detail && <div className="text-[10px] text-gray-500 mt-0.5">{r.detail}</div>}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-900">
-                              {r.amount > 0 ? fmtRs(r.amount) : "—"}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">
-                              {r.amount < 0 ? fmtRs(-r.amount) : "—"}
-                            </td>
-                            <td className="py-2.5 px-3 text-right font-mono font-black text-gray-900">{fmtRs(r.balance)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                      <tfoot className="bg-[#F8F9FB] border-t-2 border-gray-300 font-mono font-black text-xs">
-                        <tr>
-                          <td className="py-3 px-3 font-sans" colSpan={2}>Totals — loads {fmtRs(vendorLoadsTotal)} · paid {fmtRs(vendorPaidTotal)}</td>
-                          <td className="py-3 px-3 text-right">{fmtRs(vendorLoadsTotal)}</td>
-                          <td className="py-3 px-3 text-right">{fmtRs(vendorPaidTotal)}</td>
-                          <td className="py-3 px-3 text-right text-[#FF6600]">{fmtRs(vRun)}</td>
-                        </tr>
-                      </tfoot>
-                    </table>
-                  </div>
-                )}
-              </>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: CLIENT LEDGERS */}
-      {activeTab === "CLIENTS" && (
-        <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 gap-3">
-            <div>
-              <h2 className="text-lg font-black text-gray-900">Client Steam Ledger</h2>
-              <p className="text-xs text-gray-500">Every steam bill we sent this client and every payment they made — the running balance is what they still owe us.</p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <select
-                value={activeClient}
-                onChange={(e) => setSelectedClientName(e.target.value)}
-                className="px-3 py-2 text-xs font-semibold border border-gray-200 rounded-xl bg-white focus:outline-none focus:border-[#FF6600]"
-              >
-                {clientNames.map((n) => (
-                  <option key={n} value={n}>{n}</option>
                 ))}
-              </select>
-              <button
-                onClick={() => window.print()}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
-              >
-                <Printer className="w-3.5 h-3.5" /> Print
-              </button>
-              <button
-                onClick={() =>
-                  downloadCsv(`client-ledger.csv`, [
-                    ["Date", "Ref", "Description", "Detail", "Amount (Rs.)", "Balance Owed To Us (Rs.)"],
-                    ...clientStatement.map((r) => [r.date, r.ref, r.desc, r.detail ?? "", String(r.amount), String(r.balance)]),
-                  ])
-                }
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
-              >
-                <Download className="w-3.5 h-3.5" /> CSV
-              </button>
-            </div>
-          </div>
-
-          {(() => {
-            const cs = DemoStore.getClientSetting(activeClient);
-            return cs ? (
-              <p className="text-xs text-gray-500">
-                Agreed setup: steam tariff <strong className="text-gray-800">{fmtRs(cs.steamTariff)}/t</strong> · tax{" "}
-                <strong className="text-gray-800">{cs.taxPercent}%</strong> · tax{" "}
-                <strong className="text-gray-800">{cs.taxBearer === "company" ? "included in the tariff (we bear it)" : "added on top (client bears it)"}</strong>{" "}
-                — change it in Settings → Client Rates &amp; Tax.
+              </div>
+              <p className="text-[11px] text-gray-400 mt-3">
+                Net Purchase = purchases less payments made in period · Net Sale = steam sale less
+                receipts in period. Opening balance line (OV) is included in the period totals when
+                it falls inside the selected range.
               </p>
-            ) : null;
-          })()}
+            </div>
 
-          {clientStatement.length === 0 ? (
-            <div className="p-8 text-center text-xs text-gray-500 border border-dashed rounded-xl">
-              No steam bills for this client yet. Bills appear here as soon as an invoice is issued from Invoicing.
-            </div>
-          ) : (
-            <div className="border border-gray-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase">
-                  <tr>
-                    <th className="py-2.5 px-3">Date &amp; Ref</th>
-                    <th className="py-2.5 px-3">Bill / Payment</th>
-                    <th className="py-2.5 px-3 text-right">Billed</th>
-                    <th className="py-2.5 px-3 text-right">Received</th>
-                    <th className="py-2.5 px-3 text-right">They Owe Us</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  {clientStatement.map((r, idx) => (
-                    <tr key={idx} className="hover:bg-gray-50/80">
-                      <td className="py-2.5 px-3">
-                        <div className="font-bold text-gray-900">{r.date}</div>
-                        <div className="text-[10px] text-gray-400 font-mono">{r.ref}</div>
-                      </td>
-                      <td className="py-2.5 px-3">
-                        <div className="font-semibold text-gray-800">{r.desc}</div>
-                        {r.detail && <div className="text-[10px] text-gray-500 mt-0.5">{r.detail}</div>}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-gray-900">{r.amount > 0 ? fmtRs(r.amount) : "—"}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">{r.amount < 0 ? fmtRs(-r.amount) : "—"}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-black text-gray-900">{fmtRs(r.balance)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-                <tfoot className="bg-[#F8F9FB] border-t-2 border-gray-300 font-mono font-black text-xs">
-                  <tr>
-                    <td className="py-3 px-3 font-sans" colSpan={2}>Totals — billed {fmtRs(clientBilledTotal)} · received {fmtRs(clientReceivedTotal)}</td>
-                    <td className="py-3 px-3 text-right">{fmtRs(clientBilledTotal)}</td>
-                    <td className="py-3 px-3 text-right">{fmtRs(clientReceivedTotal)}</td>
-                    <td className="py-3 px-3 text-right text-[#FF6600]">{fmtRs(cRun)}</td>
-                  </tr>
-                </tfoot>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* TAB 6: BANK & CASH STATEMENTS */}
-      {activeTab === "BANK" && (
-        <div className="bg-white rounded-2xl border border-gray-200/80 shadow-sm p-6 space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between pb-4 border-b border-gray-100 gap-3">
-            <div>
-              <h2 className="text-lg font-black text-gray-900">Bank &amp; Cash Statement</h2>
-              <p className="text-xs text-gray-500">Reads like a bank statement: every receipt in and payment out, with the cheque number and the party, and a running balance.</p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <select
-                value={activeBank?.code ?? ""}
-                onChange={(e) => setSelectedBankCode(e.target.value)}
-                className="px-3 py-2 text-xs font-semibold border border-gray-200 rounded-xl bg-white focus:outline-none focus:border-[#FF6600]"
-              >
-                {bankAccounts.map((a) => (
-                  <option key={a.code} value={a.code}>{a.code} — {a.name}</option>
-                ))}
-              </select>
-              <button
-                onClick={() => window.print()}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
-              >
-                <Printer className="w-3.5 h-3.5" /> Print
-              </button>
-              <button
-                onClick={() =>
-                  activeBank &&
-                  downloadCsv(`statement-${activeBank.code}.csv`, [
-                    ["Date", "Ref", "Narration", "Party / Source", "Cheque No", "Money In (Rs.)", "Money Out (Rs.)", "Balance (Rs.)"],
-                    ...bankStatement.map((r) => [
-                      r.je.date, r.je.entryNo, r.je.narration, r.je.partyName ?? r.je.sourceDoc, r.je.chequeNo ?? "",
-                      r.dr ? String(r.dr) : "", r.cr ? String(r.cr) : "", String(r.balance),
-                    ]),
-                  ])
-                }
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-gray-700 bg-white border border-gray-200 rounded-xl hover:bg-gray-50"
-              >
-                <Download className="w-3.5 h-3.5" /> CSV
-              </button>
-            </div>
-          </div>
-
-          {activeBank && (
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <span className="font-mono font-black px-2 py-0.5 rounded bg-orange-100 text-[#FF6600]">Account #{activeBank.code}</span>
-              <span className="font-bold text-gray-800">{activeBank.name}</span>
-              <span className="text-gray-500">{activeBank.description}</span>
-              <span className="ml-auto text-gray-500">
-                Current balance <strong className="text-gray-900 font-mono text-sm">{fmtRs(activeBank.balance)}</strong>
-              </span>
-            </div>
-          )}
-
-          {bankStatement.length === 0 ? (
-            <div className="p-8 text-center text-xs text-gray-500 border border-dashed rounded-xl">
-              No entries on this account yet. Vendor payments and client receipts made through this account will appear here.
-            </div>
-          ) : (
-            <div className="border border-gray-200 rounded-xl overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="bg-[#F8F9FB] border-b border-gray-200 text-[10px] font-bold text-gray-500 uppercase">
-                  <tr>
-                    <th className="py-2.5 px-3">Date &amp; Ref</th>
-                    <th className="py-2.5 px-3">Narration</th>
-                    <th className="py-2.5 px-3">Party / Source</th>
-                    <th className="py-2.5 px-3">Cheque No</th>
-                    <th className="py-2.5 px-3 text-right">Money In</th>
-                    <th className="py-2.5 px-3 text-right">Money Out</th>
-                    <th className="py-2.5 px-3 text-right">Balance</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-100">
-                  <tr className="bg-gray-50/70">
-                    <td className="py-2.5 px-3 font-bold text-gray-700" colSpan={6}>Opening Balance (brought forward)</td>
-                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-gray-900">{fmtRs(bankOpening)}</td>
-                  </tr>
-                  {bankStatement.map(({ je, dr, cr, balance }) => (
-                    <tr key={je.id} className="hover:bg-gray-50/80">
-                      <td className="py-2.5 px-3">
-                        <div className="font-bold text-gray-900">{je.date}</div>
-                        <div className="text-[10px] text-gray-400 font-mono">{je.entryNo}</div>
-                      </td>
-                      <td className="py-2.5 px-3 font-medium text-gray-700 max-w-xs">
-                        <div className="line-clamp-2">{je.narration}</div>
-                        <div className="text-[10px] text-gray-400 mt-0.5">{je.sourceType}</div>
-                      </td>
-                      <td className="py-2.5 px-3 font-semibold text-gray-800">{je.partyName ?? je.sourceDoc}</td>
-                      <td className="py-2.5 px-3 font-mono font-bold text-gray-800">{je.chequeNo ?? "—"}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-emerald-700">{dr ? fmtRs(dr) : "—"}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-bold text-rose-700">{cr ? fmtRs(cr) : "—"}</td>
-                      <td className="py-2.5 px-3 text-right font-mono font-black text-gray-900">{fmtRs(balance)}</td>
-                    </tr>
-                  ))}
-                  <tr className="bg-gray-50/70">
-                    <td className="py-2.5 px-3 font-bold text-gray-700" colSpan={6}>Closing Balance (per Chart of Accounts)</td>
-                    <td className="py-2.5 px-3 text-right font-mono font-extrabold text-gray-900">{activeBank ? fmtRs(activeBank.balance) : "—"}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      <VendorPaymentModal supplier={payingSupplier} onClose={() => setPayingSupplier(null)} />
-
-      {/* MODAL: POST NEW JOURNAL ENTRY */}
-      {isNewJvOpen && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-3xl max-w-xl w-full p-6 space-y-4 shadow-2xl animate-in zoom-in-95 duration-150">
-            <div className="flex items-center justify-between pb-3 border-b border-gray-100">
-              <div className="flex items-center gap-2">
-                <span className="p-2 rounded-xl bg-orange-100 text-[#FF6600]">
-                  <Receipt className="w-5 h-5" />
-                </span>
-                <div>
-                  <h3 className="font-extrabold text-gray-900 text-base">
-                    Post Double-Entry Journal Voucher
-                  </h3>
-                  <span className="text-[11px] text-gray-500 font-medium">
-                    Automated dual-posting to General Ledger
-                  </span>
+            {/* Items Summary */}
+            {result && result.itemsSummary.length > 0 && (
+              <div className="border-t border-gray-200 px-5 py-4">
+                <h3 className="text-[11px] font-black uppercase tracking-widest text-gray-500 mb-3">
+                  Items Summary
+                </h3>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs max-w-xl">
+                    <thead>
+                      <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
+                        <th className="py-2 px-3 font-bold">Item</th>
+                        <th className="py-2 px-3 font-bold text-right">
+                          Qty{qtyUnitLabel ? ` (${qtyUnitLabel})` : ""}
+                        </th>
+                        <th className="py-2 px-3 font-bold text-right">Amount (Rs.)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {result.itemsSummary.map((item) => (
+                        <tr key={item.itemName}>
+                          <td className="py-2 px-3 font-semibold text-gray-900">{item.itemName}</td>
+                          <td className="py-2 px-3 text-right font-mono">{qty3(item.qty)}</td>
+                          <td className="py-2 px-3 text-right font-mono">{rs2(item.amount)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    <tfoot>
+                      <tr className="border-t-2 border-gray-900 font-black text-gray-900">
+                        <td className="py-2 px-3">Total</td>
+                        <td className="py-2 px-3 text-right font-mono">
+                          {qty3(result.itemsSummary.reduce((s, i) => s + i.qty, 0))}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono">
+                          {rs2(result.itemsSummary.reduce((s, i) => s + i.amount, 0))}
+                        </td>
+                      </tr>
+                    </tfoot>
+                  </table>
                 </div>
               </div>
+            )}
+          </div>
+
+          <p className="no-print text-xs text-gray-500">
+            Pending fuel / steam entries do not post to ledgers until approved in{" "}
+            <Link href="/approvals" className="font-bold text-[#FF6600] hover:underline">
+              Approvals
+            </Link>
+            . PV = purchase, SV = steam sale, CP = cheque payment, CR = cheque receipt, OV =
+            opening.
+          </p>
+        </div>
+      </div>
+
+      {/* Money entry modal */}
+      {moneyForm && (
+        <div className="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-overlay max-h-[92vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
+              <div>
+                <h3 className="text-base font-black text-gray-900">{KIND_TITLES[moneyForm.kind]}</h3>
+                <p className="text-xs text-gray-500 mt-0.5">
+                  {moneyForm.kind === "vendor_payment"
+                    ? `Paying ${selectedVendor?.name ?? ""} — posts debit to vendor ledger, credit to account.`
+                    : moneyForm.kind === "client_receipt"
+                      ? `Receiving from ${selectedSite?.name ?? ""} — posts credit to client ledger, debit to account.`
+                      : "Posts to the selected bank / cash account ledger."}
+                </p>
+              </div>
               <button
-                onClick={() => setIsNewJvOpen(false)}
-                className="p-1 text-gray-400 hover:text-gray-700 rounded-full hover:bg-gray-100"
+                onClick={() => setMoneyForm(null)}
+                className="p-2 text-gray-400 hover:text-gray-700 rounded-lg"
+                aria-label="Close"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
-
-            <form onSubmit={handleCreateJv} className="space-y-4">
-              {jvError && <p className="text-xs font-semibold text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{jvError}</p>}
-              <div className="grid grid-cols-2 gap-3">
+            <div className="px-5 py-4 space-y-3">
+              {(moneyForm.kind === "other_in" || moneyForm.kind === "other_out") && (
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Voucher Date</label>
+                  <label className={labelCls} htmlFor="money-party">
+                    Name / Head *
+                  </label>
                   <input
-                    type="date"
-                    value={jvDate}
-                    onChange={(e) => setJvDate(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
+                    id="money-party"
+                    value={moneyForm.partyName}
+                    onChange={(e) => setMoneyForm({ ...moneyForm, partyName: e.target.value })}
+                    placeholder="e.g. PROFIT, RETURNABLE, OWNER"
+                    className={inputCls}
                   />
                 </div>
-
+              )}
+              <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-bold text-gray-700 mb-1">Source Type</label>
-                  <select
-                    value={jvSourceType}
-                    onChange={(e) => setJvSourceType(e.target.value as DemoJournalEntry["sourceType"])}
-                    className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                  >
-                    <option value="Fuel Delivery">Fuel Delivery</option>
-                    <option value="Payroll Disbursement">Payroll Disbursement</option>
-                    <option value="Steam Invoice">Steam Invoice</option>
-                    <option value="Maintenance PO">Maintenance PO</option>
-                    <option value="General Voucher">General Voucher</option>
-                  </select>
+                  <label className={labelCls} htmlFor="money-date">
+                    Date *
+                  </label>
+                  <input
+                    id="money-date"
+                    type="date"
+                    value={moneyForm.date}
+                    onChange={(e) => setMoneyForm({ ...moneyForm, date: e.target.value })}
+                    className={inputCls}
+                  />
+                </div>
+                <div>
+                  <label className={labelCls} htmlFor="money-amount">
+                    Amount (Rs.) *
+                  </label>
+                  <input
+                    id="money-amount"
+                    type="number"
+                    inputMode="decimal"
+                    min="0"
+                    step="0.01"
+                    value={moneyForm.amount}
+                    onChange={(e) => setMoneyForm({ ...moneyForm, amount: e.target.value })}
+                    placeholder="0.00"
+                    className={inputCls}
+                  />
                 </div>
               </div>
-
               <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">
-                  Source Document / Tracking Ref #
+                <label className={labelCls} htmlFor="money-account">
+                  Account *
+                </label>
+                <select
+                  id="money-account"
+                  value={moneyForm.accountId}
+                  onChange={(e) => setMoneyForm({ ...moneyForm, accountId: e.target.value })}
+                  className={inputCls}
+                >
+                  {accounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name} ({a.kind === "bank" ? `Bank · ${a.accountNo}` : "Cash"}) — Rs.{" "}
+                      {rs0(DemoStore.accountBalance(a.id))}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {accounts.find((a) => a.id === moneyForm.accountId)?.kind === "bank" && (
+                <div>
+                  <label className={labelCls} htmlFor="money-cheque">
+                    Cheque No. *
+                  </label>
+                  <input
+                    id="money-cheque"
+                    value={moneyForm.chequeNo}
+                    onChange={(e) => setMoneyForm({ ...moneyForm, chequeNo: e.target.value })}
+                    placeholder="e.g. 19478051"
+                    className={inputCls}
+                  />
+                </div>
+              )}
+              <div>
+                <label className={labelCls} htmlFor="money-note">
+                  Note
                 </label>
                 <input
-                  type="text"
-                  placeholder="e.g. DSP-2026-089 or INV-STM-094"
-                  value={jvSourceDoc}
-                  onChange={(e) => setJvSourceDoc(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
+                  id="money-note"
+                  value={moneyForm.note}
+                  onChange={(e) => setMoneyForm({ ...moneyForm, note: e.target.value })}
+                  placeholder={moneyForm.kind === "client_receipt" ? "BILL" : "Optional note"}
+                  className={inputCls}
                 />
               </div>
-
-              {/* Debit & Credit Account Selection */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 bg-gray-50 rounded-2xl border border-gray-200">
-                <div>
-                  <label className="block text-[11px] font-bold text-emerald-800 mb-1 uppercase tracking-wider">
-                    Debit Account (Dr)
-                  </label>
-                  <select
-                    value={jvDebitCode}
-                    onChange={(e) => setJvDebitCode(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs font-semibold border border-emerald-300 rounded-lg bg-white focus:outline-none"
-                  >
-                    {accounts.map((a) => (
-                      <option key={a.code} value={a.code}>
-                        {a.code} - {a.name} ({a.type})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-[11px] font-bold text-sky-800 mb-1 uppercase tracking-wider">
-                    Credit Account (Cr)
-                  </label>
-                  <select
-                    value={jvCreditCode}
-                    onChange={(e) => setJvCreditCode(e.target.value)}
-                    className="w-full px-2.5 py-1.5 text-xs font-semibold border border-sky-300 rounded-lg bg-white focus:outline-none"
-                  >
-                    {accounts.map((a) => (
-                      <option key={a.code} value={a.code}>
-                        {a.code} - {a.name} ({a.type})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Amount (PKR / Rs.)</label>
-                <input
-                  type="number"
-                  step="1"
-                  required
-                  placeholder="e.g. 500000"
-                  value={jvAmount}
-                  onChange={(e) => setJvAmount(e.target.value)}
-                  className="w-full px-3 py-2 text-sm font-mono font-extrabold border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-gray-700 mb-1">Narration / Description</label>
-                <textarea
-                  rows={2}
-                  required
-                  placeholder="Explain transaction reason, facility site, or vendor details..."
-                  value={jvNarration}
-                  onChange={(e) => setJvNarration(e.target.value)}
-                  className="w-full px-3 py-2 text-xs border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600]"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
-                <button
-                  type="button"
-                  onClick={() => setIsNewJvOpen(false)}
-                  className="px-4 py-2 text-xs font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 text-xs font-bold text-white bg-[#FF6600] hover:bg-[#e05a00] rounded-xl transition-colors shadow-sm"
-                >
-                  Post Voucher to General Ledger
-                </button>
-              </div>
-            </form>
+              {formError && (
+                <p className="px-3 py-2.5 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                  {formError}
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2 px-5 py-4 border-t border-gray-100">
+              <button
+                onClick={() => setMoneyForm(null)}
+                className="flex-1 min-h-[44px] text-sm font-bold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-xl transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={submitMoneyForm}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] text-sm font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-colors"
+              >
+                <Plus className="w-4 h-4" /> Save Entry
+              </button>
+            </div>
           </div>
         </div>
       )}

@@ -12,7 +12,8 @@ export default function LoginPage() {
             Sign in to Stoker
           </h1>
           <p className="text-sm text-[var(--ink-2)] mt-1">
-            Head office and operations login — demo build, any details work, just press Sign in.
+            Head office login for Admin, Accounts and Plant Manager — demo build, any details
+            work, just press Sign in. Foremen use the field app instead.
           </p>
         </div>
         <form
