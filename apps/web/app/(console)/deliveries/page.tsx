@@ -200,6 +200,17 @@ function DeliveriesPageInner() {
     }
   };
 
+  // Dashboard "Add fuel entry" links here as /deliveries?add=1.
+  const searchParams = useSearchParams();
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (autoOpened.current || !data || searchParams.get("add") !== "1") return;
+    autoOpened.current = true;
+    openAdd();
+    window.history.replaceState(null, "", window.location.pathname);
+    // openAdd re-created each render; ref guard makes this one-shot.
+  }, [searchParams, data]);
+
   if (!data) {
     return (
       <div className="space-y-4" aria-busy="true">
@@ -292,17 +303,6 @@ function DeliveriesPageInner() {
     setFormError(null);
     setAddOpen(true);
   };
-
-  // Dashboard "Add fuel entry" links here as /deliveries?add=1.
-  const searchParams = useSearchParams();
-  const autoOpened = useRef(false);
-  useEffect(() => {
-    if (autoOpened.current || !data || searchParams.get("add") !== "1") return;
-    autoOpened.current = true;
-    openAdd();
-    window.history.replaceState(null, "", window.location.pathname);
-    // openAdd re-created each render; ref guard makes this one-shot.
-  }, [searchParams, data]);
 
   const submitAdd = () => {
     const qty = Number(formQty);

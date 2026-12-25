@@ -419,7 +419,7 @@ export default function ConsoleLayout({
       : [];
 
   const renderNav = (iconOnly: boolean, onNavigate?: () => void) => (
-    <nav className="flex-1 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-6" aria-label="Main menu">
+    <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-3 py-4 space-y-6" aria-label="Main menu">
       {simpleView ? (
         <div>
           {iconOnly ? (
@@ -526,7 +526,7 @@ export default function ConsoleLayout({
   );
 
   const renderSidebarFooter = (iconOnly: boolean) => (
-    <div className="border-t border-white/10 p-3 space-y-1">
+    <div className="shrink-0 border-t border-white/10 p-3 space-y-1">
       <Link
         href="/f/home"
         title="Foreman Field App"
