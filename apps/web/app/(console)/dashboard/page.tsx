@@ -418,9 +418,17 @@ export default function DashboardPage() {
 
       {/* Quick actions */}
       <section aria-label="Quick actions">
-        <h2 className="text-sm font-extrabold uppercase tracking-wider text-gray-500 mb-3">
-          Quick actions
-        </h2>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-3">
+          <h2 className="text-sm font-extrabold uppercase tracking-wider text-gray-500">
+            Quick actions
+          </h2>
+          <Link
+            href="/boilers?add=1"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-5 rounded-full bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-bold shadow-sm transition-colors"
+          >
+            <Plus className="w-4 h-4" /> Add Boiler
+          </Link>
+        </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
           {QUICK_ACTIONS.map((action) => {
             const Icon = action.icon;

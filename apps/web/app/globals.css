@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+/* Shared UI package lives outside apps/web — scan it so component classes
+   (e.g. Button variants) are always generated. */
+@source "../../../packages/ui/src";
+
 @theme {
   --color-bg: var(--bg);
   --color-surface: var(--surface);

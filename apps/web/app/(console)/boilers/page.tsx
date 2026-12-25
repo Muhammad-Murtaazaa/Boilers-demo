@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Panel, Button } from "@stoker/ui";
 import { Flame, Pencil, Plus, Search, X } from "lucide-react";
 import { DemoStore, type Boiler } from "../../demo-store";
@@ -33,7 +34,7 @@ interface BoilerForm {
   installedYear: string;
 }
 
-export default function BoilersPage() {
+function BoilersPageInner() {
   const [, setTick] = useState(0);
   const [search, setSearch] = useState("");
   const [siteFilter, setSiteFilter] = useState<string>("All");
@@ -94,6 +95,19 @@ export default function BoilersPage() {
     setFormOpen(true);
   };
 
+  // Dashboard "Add Boiler" button links here as /boilers?add=1 — open the
+  // form straight away, then clean the param so a refresh doesn't reopen it.
+  const searchParams = useSearchParams();
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (!autoOpened.current && searchParams.get("add") === "1") {
+      autoOpened.current = true;
+      openAdd();
+      window.history.replaceState(null, "", window.location.pathname);
+    }
+    // openAdd is re-created each render; the ref guard makes this one-shot.
+  }, [searchParams]);
+
   const openEdit = (b: Boiler) => {
     setEditing(b);
     setForm({
@@ -136,7 +150,9 @@ export default function BoilersPage() {
       ? DemoStore.updateBoiler(editing.id, payload)
       : DemoStore.addBoiler(payload);
     if (!result) {
-      setNotice("Saving the boiler was refused by the store.");
+      setNotice(
+        `Could not save — a boiler with code "${form.code.trim()}" may already exist. Use a different code.`
+      );
       return;
     }
     setNotice(null);
@@ -381,5 +397,13 @@ export default function BoilersPage() {
         </div>
       )}
     </div>
+  );
+}
+
+export default function BoilersPage() {
+  return (
+    <Suspense fallback={null}>
+      <BoilersPageInner />
+    </Suspense>
   );
 }
