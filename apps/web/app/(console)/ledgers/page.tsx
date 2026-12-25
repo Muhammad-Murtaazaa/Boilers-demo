@@ -294,6 +294,18 @@ function LedgersPageInner() {
     };
   }, [result]);
 
+  // Dashboard "Record payment/receipt" links here as /ledgers?add=1 —
+  // open the record-payment modal for the current tab's party.
+  const searchParams = useSearchParams();
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (autoOpened.current || !mounted || searchParams.get("add") !== "1") return;
+    autoOpened.current = true;
+    openMoneyForm(tab === "client" ? "client_receipt" : "vendor_payment");
+    window.history.replaceState(null, "", window.location.pathname);
+    // openMoneyForm/tab re-created each render; ref guard is one-shot.
+  }, [searchParams, mounted]);
+
   if (!mounted) {
     return <div className="py-16 text-center text-sm text-gray-500">Loading ledgers…</div>;
   }
@@ -340,18 +352,6 @@ function LedgersPageInner() {
       partyName: "",
     });
   };
-
-  // Dashboard "Record payment/receipt" links here as /ledgers?add=1 —
-  // open the record-payment modal for the current tab's party.
-  const searchParams = useSearchParams();
-  const autoOpened = useRef(false);
-  useEffect(() => {
-    if (autoOpened.current || !mounted || searchParams.get("add") !== "1") return;
-    autoOpened.current = true;
-    openMoneyForm(tab === "client" ? "client_receipt" : "vendor_payment");
-    window.history.replaceState(null, "", window.location.pathname);
-    // openMoneyForm/tab re-created each render; ref guard is one-shot.
-  }, [searchParams, mounted]);
 
   const submitMoneyForm = () => {
     if (!moneyForm) return;

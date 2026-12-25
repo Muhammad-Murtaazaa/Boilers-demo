@@ -221,6 +221,17 @@ function ExpensesPageInner() {
     }).filter((section) => section.rows.length > 0);
   }, [filtered]);
 
+  // Dashboard "Add expense" links here as /expenses?add=1.
+  const searchParams = useSearchParams();
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (autoOpened.current || !mounted || searchParams.get("add") !== "1") return;
+    autoOpened.current = true;
+    openForm();
+    window.history.replaceState(null, "", window.location.pathname);
+    // openForm re-created each render; ref guard makes this one-shot.
+  }, [searchParams, mounted]);
+
   if (!mounted) {
     return <div className="py-16 text-center text-sm text-gray-500">Loading expenses…</div>;
   }
@@ -236,17 +247,6 @@ function ExpensesPageInner() {
       paidFrom: "cash",
     });
   };
-
-  // Dashboard "Add expense" links here as /expenses?add=1.
-  const searchParams = useSearchParams();
-  const autoOpened = useRef(false);
-  useEffect(() => {
-    if (autoOpened.current || !mounted || searchParams.get("add") !== "1") return;
-    autoOpened.current = true;
-    openForm();
-    window.history.replaceState(null, "", window.location.pathname);
-    // openForm re-created each render; ref guard makes this one-shot.
-  }, [searchParams, mounted]);
 
   const submitForm = () => {
     if (!form) return;
