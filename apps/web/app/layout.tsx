@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Barlow_Semi_Condensed, Atkinson_Hyperlegible } from "next/font/google";
 import "./globals.css";
 
@@ -16,7 +16,25 @@ const atkinsonHyperlegible = Atkinson_Hyperlegible({
 
 export const metadata: Metadata = {
   title: "Stoker — Operations Platform",
-  description: "Operations platform for boiler rental and biofuel supply",
+  description: "Fuel, steam and ledger operations for Stoker Boilers — office console and foreman field app.",
+  applicationName: "Stoker Boilers",
+  // app/manifest.ts is auto-linked by Next; named here so the intent is explicit.
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    title: "Stoker",
+    statusBarStyle: "black-translucent",
+  },
+};
+
+// viewportFit "cover" lets env(safe-area-inset-*) work on notched phones
+// (the field app's bottom nav already pads for it); themeColor tints the
+// browser chrome to match the dark shell.
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#181B20",
 };
 
 export default function RootLayout({

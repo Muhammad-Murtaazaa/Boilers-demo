@@ -21,7 +21,7 @@ export default function Home() {
         <div className="flex items-center gap-3">
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-600 border border-emerald-200">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-            <span>Demo Ready • All Systems Active</span>
+            <span>Demo — sample data</span>
           </span>
         </div>
       </header>
@@ -38,7 +38,7 @@ export default function Home() {
             <span className="text-[#FF6600]">Managed With Certainty.</span>
           </h1>
           <p className="text-base md:text-lg text-gray-600 max-w-2xl mx-auto font-normal">
-            Vendors deliver fuel by vehicle load to our factory sites, foremen log it from the field app, and head office tallies, approves and settles by cheque — vendor, client and bank ledgers always in step.
+            Vendors deliver fuel by vehicle load to the factories, foremen log it from the Field App, and the office checks, approves and settles by cheque — vendor, client and bank ledgers always match.
           </p>
         </div>
 
@@ -55,19 +55,19 @@ export default function Home() {
               </div>
               <div className="flex items-center gap-2">
                 <h2 className="text-xl font-bold font-[family-name:var(--font-display)] text-gray-900">
-                  Admin Console
+                  Office Console
                 </h2>
                 <span className="text-[10px] px-2 py-0.5 rounded-full bg-orange-100 text-[#FF6600] font-bold">
                   OFFICE
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-2 leading-relaxed">
-                Approvals, fuel deliveries, warehouse stock, steam log, expenses, payroll and reports — everything head office tallies and approves.
+                Approvals, fuel deliveries, warehouse stock, steam log, ledgers, expenses, payroll, reports and more — everything the office checks and approves.
               </p>
             </div>
 
             <div className="mt-8 pt-4 border-t border-gray-100 flex items-center justify-between text-xs font-bold text-[#FF6600] group-hover:translate-x-1 transition-transform">
-              <span>Open Admin Console</span>
+              <span>Open Office Console</span>
               <ArrowRight className="w-4 h-4" />
             </div>
           </Link>
@@ -90,7 +90,7 @@ export default function Home() {
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-2 leading-relaxed">
-                Vendor, client and Alfalah Bank / Cash ledgers in the client's own format — PV, SV, CP and CR vouchers, cheque register and factory-wise reports.
+                Vendor, client and Alfalah Bank / Cash ledgers in the familiar ledger format — PV (purchase), SV (steam sale), CP (cheque paid) and CR (cheque received) vouchers, cheque register and factory-wise reports.
               </p>
             </div>
 
@@ -118,7 +118,7 @@ export default function Home() {
                 </span>
               </div>
               <p className="text-xs text-gray-500 mt-2 leading-relaxed">
-                The foreman's phone app: enter fuel loads with vehicle number and receipt photo, site expenses, steam shift log, warehouse dispatch and staff salary — synced live to head office.
+                The foreman's phone app: enter fuel loads with vehicle number and receipt (parchi) photo, factory expenses, steam shift log, warehouse stock out and staff salary — sent to the office when internet is available.
               </p>
             </div>
 

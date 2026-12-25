@@ -3,7 +3,8 @@
 /**
  * Warehouse — fuel stock per factory site × fuel item (Monds).
  * Received = approved fuel loads (warehouse 'in' movements);
- * Dispatched = consumption / transfer / adjustment 'out' entries;
+ * Dispatched = consumption / transfer-out / adjustment 'out' entries;
+ * transfers credit the destination site in the same atomic entry;
  * Balance = received − dispatched. Dispatch-out is refused over balance.
  */
 
@@ -26,6 +27,7 @@ import {
 } from "lucide-react";
 import { DemoStore } from "../../demo-store";
 import type { FuelItem, Site, WarehouseMovement } from "../../demo-store";
+import Modal from "../_components/Modal";
 
 /** Balance (Monds) below this is flagged low stock. */
 const LOW_STOCK_MONDS = 100;
@@ -48,7 +50,10 @@ const isoOf = (d: Date): string => {
 const todayIso = (): string => isoOf(new Date());
 
 function downloadCsv(filename: string, rows: string[][]): void {
-  const escape = (cell: string) => `"${cell.replace(/"/g, '""')}"`;
+  // Quote every cell; prefix formula-leading cells (= + - @ tab CR) with '
+  // so spreadsheet apps treat user text as text, not a formula (CSV injection).
+  const escape = (cell: string) =>
+    `"${(/^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell).replace(/"/g, '""')}"`;
   const text = rows.map((r) => r.map(escape).join(",")).join("\r\n");
   const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -61,8 +66,8 @@ function downloadCsv(filename: string, rows: string[][]): void {
 
 const SOURCE_LABELS: Record<WarehouseMovement["source"], string> = {
   fuel_entry: "Fuel Load",
-  consumption: "Consumption",
-  transfer: "Transfer Out",
+  consumption: "Stock out (boiler use)",
+  transfer: "Transfer",
   adjustment: "Adjustment",
 };
 
@@ -71,6 +76,7 @@ type OutSource = "consumption" | "transfer" | "adjustment";
 interface OutFormState {
   date: string;
   siteId: string;
+  toSiteId: string;
   fuelItemId: string;
   qtyMonds: string;
   source: OutSource;
@@ -97,6 +103,15 @@ export default function WarehousePage() {
 
   useEffect(() => {
     setMounted(true);
+    // Deep link: /warehouse?site=<id> shows only that site's stock.
+    try {
+      const siteParam = new URLSearchParams(window.location.search).get("site");
+      if (siteParam && DemoStore.getSites().some((s) => s.id === siteParam)) {
+        setSiteFilter(siteParam);
+      }
+    } catch {
+      // ignore — plain /warehouse still works
+    }
     return DemoStore.subscribe(() => setTick((t) => t + 1));
   }, []);
 
@@ -127,16 +142,20 @@ export default function WarehousePage() {
       );
   }, [summary, siteFilter, itemFilter, search, sites, fuelItems]);
 
+  // KPI tiles follow the same site/item/search scope as the stock table
+  // footer (audit D-25). The movement-type filter applies to the movements
+  // table only and is labelled as such below the tiles.
   const totals = useMemo(
     () => ({
-      received: summary.reduce((s, r) => s + r.received, 0),
-      dispatched: summary.reduce((s, r) => s + r.dispatched, 0),
-      balance: summary.reduce((s, r) => s + r.balance, 0),
-      low: summary.filter((r) => r.balance < LOW_STOCK_MONDS).length,
-      combos: summary.length,
+      received: stockRows.reduce((s, r) => s + r.received, 0),
+      dispatched: stockRows.reduce((s, r) => s + r.dispatched, 0),
+      balance: stockRows.reduce((s, r) => s + r.balance, 0),
+      low: stockRows.filter((r) => r.balance < LOW_STOCK_MONDS).length,
+      combos: stockRows.length,
     }),
-    [summary]
+    [stockRows]
   );
+  const kpiFiltered = siteFilter !== "all" || itemFilter !== "all" || search.trim() !== "";
 
   /** Movements newest-first, each with its site×item running balance. */
   const movementRows = useMemo(() => {
@@ -172,9 +191,11 @@ export default function WarehousePage() {
 
   const openOutForm = (siteId?: string, fuelItemId?: string) => {
     setFormError("");
+    const fromSiteId = siteId ?? (siteFilter !== "all" ? siteFilter : sites[0]?.id ?? "");
     setOutForm({
       date: todayIso(),
-      siteId: siteId ?? (siteFilter !== "all" ? siteFilter : sites[0]?.id ?? ""),
+      siteId: fromSiteId,
+      toSiteId: sites.find((x) => x.id !== fromSiteId)?.id ?? "",
       fuelItemId: fuelItemId ?? (itemFilter !== "all" ? itemFilter : fuelItems[0]?.id ?? ""),
       qtyMonds: "",
       source: "consumption",
@@ -190,15 +211,39 @@ export default function WarehousePage() {
   const submitOutForm = () => {
     if (!outForm) return;
     const qty = Number(outForm.qtyMonds);
-    if (!outForm.date) return setFormError("Please pick a date.");
-    if (!outForm.siteId) return setFormError("Please choose a site.");
-    if (!outForm.fuelItemId) return setFormError("Please choose a fuel item.");
+    if (!outForm.date) return setFormError("Choose the date.");
+    if (!outForm.siteId) return setFormError("Choose the factory.");
+    if (!outForm.fuelItemId) return setFormError("Choose the fuel item.");
     if (!Number.isFinite(qty) || qty <= 0)
       return setFormError("Enter a quantity greater than zero (Monds).");
     if (qty > formBalance) {
       return setFormError(
-        `Only ${qty2(formBalance)} Monds of ${itemName(outForm.fuelItemId)} in stock at ${siteName(outForm.siteId)} — dispatch of ${qty2(qty)} Monds refused.`
+        `Only ${qty2(formBalance)} Monds of ${itemName(outForm.fuelItemId)} in stock at ${siteName(outForm.siteId)} — stock out of ${qty2(qty)} Monds is more than the stock on hand.`
       );
+    }
+    if (outForm.source === "transfer") {
+      if (!outForm.toSiteId || outForm.toSiteId === outForm.siteId) {
+        return setFormError("Choose a receiving factory different from the sending factory.");
+      }
+      const moved = DemoStore.transferWarehouse({
+        date: outForm.date,
+        fromSiteId: outForm.siteId,
+        toSiteId: outForm.toSiteId,
+        fuelItemId: outForm.fuelItemId,
+        qtyMonds: qty,
+        note: outForm.note.trim(),
+        enteredBy: activeUser?.name ?? "Unknown",
+      });
+      if (!moved) {
+        return setFormError(
+          `Could not transfer — ${siteName(outForm.siteId)} may not hold ${qty2(qty)} Monds of ${itemName(outForm.fuelItemId)} as of ${dmy(outForm.date)} (balance ${qty2(formBalance)} Monds). Nothing was moved.`
+        );
+      }
+      setOutForm(null);
+      setNotice(
+        `Transfer recorded — ${qty2(moved.out.qtyMonds)} Monds ${itemName(moved.out.fuelItemId)} from ${siteName(moved.out.siteId)} to ${siteName(moved.in.siteId)}. Balances: ${siteName(moved.out.siteId)} ${qty2(DemoStore.warehouseBalance(moved.out.siteId, moved.out.fuelItemId))} Monds, ${siteName(moved.in.siteId)} ${qty2(DemoStore.warehouseBalance(moved.in.siteId, moved.in.fuelItemId))} Monds.`
+      );
+      return;
     }
     const saved = DemoStore.addWarehouseOut({
       date: outForm.date,
@@ -207,11 +252,11 @@ export default function WarehousePage() {
       qtyMonds: qty,
       source: outForm.source,
       note: outForm.note.trim(),
-      enteredBy: activeUser?.name ?? "Admin",
+      enteredBy: activeUser?.name ?? "Unknown",
     });
     if (!saved) {
       return setFormError(
-        `Dispatch refused — stock balance is ${qty2(formBalance)} Monds. Check quantity and retry.`
+        `Could not save stock out — stock balance is ${qty2(formBalance)} Monds. Please check the quantity and try again.`
       );
     }
     setOutForm(null);
@@ -222,7 +267,7 @@ export default function WarehousePage() {
 
   const exportStockCsv = () => {
     downloadCsv("warehouse-stock.csv", [
-      ["Site", "Fuel Item", "Received (Monds)", "Dispatched (Monds)", "Balance (Monds)"],
+      ["Factory", "Fuel Item", "Received (Monds)", "Stock out (Monds)", "Balance (Monds)"],
       ...stockRows.map((r) => [
         siteName(r.siteId),
         itemName(r.fuelItemId),
@@ -235,7 +280,7 @@ export default function WarehousePage() {
 
   const exportMovementsCsv = () => {
     downloadCsv("warehouse-movements.csv", [
-      ["Date", "Site", "Fuel Item", "In/Out", "Qty (Monds)", "Source", "Ref", "Note", "Entered By", "Balance After (Monds)"],
+      ["Date", "Factory", "Fuel Item", "In/Out", "Quantity (Monds)", "Source", "Ref", "Note", "Entered by", "Balance After (Monds)"],
       ...movementRows.map(({ movement: m, balanceAfter }) => [
         dmy(m.date),
         siteName(m.siteId),
@@ -253,7 +298,7 @@ export default function WarehousePage() {
 
   const kpis = [
     { label: "Total Received", value: `${qty2(totals.received)} Monds`, icon: ArrowDownToLine },
-    { label: "Total Dispatched", value: `${qty2(totals.dispatched)} Monds`, icon: ArrowUpFromLine },
+    { label: "Total stock out", value: `${qty2(totals.dispatched)} Monds`, icon: ArrowUpFromLine },
     { label: "Stock Balance", value: `${qty2(totals.balance)} Monds`, icon: Scale },
     { label: "Site × Item Lines", value: String(totals.combos), icon: Boxes },
     { label: `Low Stock (< ${LOW_STOCK_MONDS} Monds)`, value: String(totals.low), icon: AlertTriangle },
@@ -267,7 +312,7 @@ export default function WarehousePage() {
             <Warehouse className="w-6 h-6 text-[#FF6600]" /> Warehouse
           </h1>
           <p className="text-sm text-gray-500 mt-1">
-            Fuel stock at every factory site — approved loads in, boiler consumption out, balance in
+            Fuel stock at every factory — approved loads in, stock out (boiler use) out, balance in
             Monds.
           </p>
         </div>
@@ -276,7 +321,7 @@ export default function WarehousePage() {
             onClick={() => openOutForm()}
             className="inline-flex items-center gap-1.5 px-4 min-h-[44px] text-sm font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-colors"
           >
-            <ArrowUpFromLine className="w-4 h-4" /> Dispatch Out / Consumption
+            <ArrowUpFromLine className="w-4 h-4" /> Stock out (boiler use)
           </button>
           <button
             onClick={exportStockCsv}
@@ -298,7 +343,7 @@ export default function WarehousePage() {
           <CheckCircle2 className="w-4 h-4 shrink-0" /> {notice}
           <button
             onClick={() => setNotice("")}
-            className="ml-auto p-1 text-emerald-600 hover:text-emerald-800"
+            className="ml-auto w-11 h-11 -my-2 -mr-2 flex items-center justify-center rounded-full text-emerald-600 hover:text-emerald-800 hover:bg-emerald-100"
             aria-label="Dismiss"
           >
             <X className="w-4 h-4" />
@@ -307,7 +352,7 @@ export default function WarehousePage() {
       )}
 
       {/* KPI tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
+      <div className="no-print grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
         {kpis.map(({ label, value, icon: Icon }) => (
           <div key={label} className="bg-white rounded-2xl border border-gray-200 card-shadow p-4">
             <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">
@@ -318,12 +363,19 @@ export default function WarehousePage() {
         ))}
       </div>
 
+      <p className="no-print text-[11px] text-gray-500 -mt-2">
+        {kpiFiltered
+          ? "KPI totals above cover the shown stock lines only (site / item / search filters), matching the stock table footer."
+          : "KPI totals above cover all stock lines."}{" "}
+        The Movement filter below applies to the Stock Movements table only.
+      </p>
+
       {/* Filters */}
       <div className="no-print bg-white rounded-2xl border border-gray-200 card-shadow p-4 flex flex-wrap items-end gap-3">
         <div>
-          <label className={labelCls} htmlFor="wh-site">Site</label>
+          <label className={labelCls} htmlFor="wh-site">Factory</label>
           <select id="wh-site" value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={filterCls}>
-            <option value="all">All Sites</option>
+            <option value="all">All factories</option>
             {sites.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name} ({s.city})
@@ -334,7 +386,7 @@ export default function WarehousePage() {
         <div>
           <label className={labelCls} htmlFor="wh-item">Fuel Item</label>
           <select id="wh-item" value={itemFilter} onChange={(e) => setItemFilter(e.target.value)} className={filterCls}>
-            <option value="all">All Items</option>
+            <option value="all">All items</option>
             {fuelItems.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.name}
@@ -352,7 +404,7 @@ export default function WarehousePage() {
           >
             <option value="all">In + Out</option>
             <option value="in">Stock In only</option>
-            <option value="out">Dispatch Out only</option>
+            <option value="out">Stock out only</option>
           </select>
         </div>
         <div className="relative flex-1 min-w-[200px]">
@@ -360,6 +412,7 @@ export default function WarehousePage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search warehouse stock and movements"
             placeholder="Search site, item, note, entered by…"
             className="w-full pl-9 pr-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] min-h-[44px]"
           />
@@ -380,13 +433,13 @@ export default function WarehousePage() {
           <table className="w-full text-left text-xs min-w-[760px]">
             <thead className="sticky top-0 bg-gray-50">
               <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
-                <th className="py-3 px-4 font-bold">Site</th>
-                <th className="py-3 px-4 font-bold">Fuel Item</th>
-                <th className="py-3 px-4 font-bold text-right">Received</th>
-                <th className="py-3 px-4 font-bold text-right">Dispatched</th>
-                <th className="py-3 px-4 font-bold text-right">Balance</th>
-                <th className="py-3 px-4 font-bold w-[180px]">Stock Level</th>
-                <th className="py-3 px-4 font-bold text-right no-print">Action</th>
+                <th scope="col" className="py-3 px-4 font-bold">Factory</th>
+                <th scope="col" className="py-3 px-4 font-bold">Fuel Item</th>
+                <th scope="col" className="py-3 px-4 font-bold text-right">Received</th>
+                <th scope="col" className="py-3 px-4 font-bold text-right">Stock out</th>
+                <th scope="col" className="py-3 px-4 font-bold text-right">Balance</th>
+                <th scope="col" className="py-3 px-4 font-bold w-[180px]">Stock Level</th>
+                <th scope="col" className="py-3 px-4 font-bold text-right no-print">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -430,7 +483,7 @@ export default function WarehousePage() {
                         disabled={empty}
                         className="px-3 min-h-[44px] text-xs font-bold text-gray-700 bg-white hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 rounded-lg transition-colors disabled:opacity-40"
                       >
-                        Dispatch Out
+                        Stock out
                       </button>
                     </td>
                   </tr>
@@ -490,16 +543,16 @@ export default function WarehousePage() {
           <table className="w-full text-left text-xs min-w-[980px]">
             <thead className="sticky top-0 bg-gray-50 z-10">
               <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
-                <th className="py-3 px-4 font-bold whitespace-nowrap">Date</th>
-                <th className="py-3 px-4 font-bold">Site</th>
-                <th className="py-3 px-4 font-bold">Fuel Item</th>
-                <th className="py-3 px-4 font-bold text-center">In / Out</th>
-                <th className="py-3 px-4 font-bold text-right">Qty (Monds)</th>
-                <th className="py-3 px-4 font-bold">Source</th>
-                <th className="py-3 px-4 font-bold">Ref</th>
-                <th className="py-3 px-4 font-bold">Note</th>
-                <th className="py-3 px-4 font-bold">Entered By</th>
-                <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Balance After</th>
+                <th scope="col" className="py-3 px-4 font-bold whitespace-nowrap">Date</th>
+                <th scope="col" className="py-3 px-4 font-bold">Factory</th>
+                <th scope="col" className="py-3 px-4 font-bold">Fuel Item</th>
+                <th scope="col" className="py-3 px-4 font-bold text-center">In / Out</th>
+                <th scope="col" className="py-3 px-4 font-bold text-right">Quantity (Monds)</th>
+                <th scope="col" className="py-3 px-4 font-bold">Source</th>
+                <th scope="col" className="py-3 px-4 font-bold">Ref</th>
+                <th scope="col" className="py-3 px-4 font-bold">Note</th>
+                <th scope="col" className="py-3 px-4 font-bold">Entered By</th>
+                <th scope="col" className="py-3 px-4 font-bold text-right whitespace-nowrap">Balance After</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
@@ -554,17 +607,22 @@ export default function WarehousePage() {
         <Link href="/approvals" className="font-bold text-[#FF6600] hover:underline">
           Approvals
         </Link>
-        . Foremen record consumption from the field app; dispatch here is for admin corrections and
-        transfers.
+        . Foremen record stock out from the Field App; stock out here is for office corrections
+        and factory-to-factory transfers (the receiving factory is credited in the same entry).
       </p>
 
       {/* Dispatch-out modal */}
       {outForm && (
-        <div className="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-overlay max-h-[92vh] overflow-y-auto">
+        <Modal
+          label="Stock out (boiler use)"
+          onClose={() => setOutForm(null)}
+          onSubmit={submitOutForm}
+          backdropClassName="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3"
+          panelClassName="w-full max-w-md bg-white rounded-2xl shadow-overlay max-h-[92vh] overflow-y-auto"
+        >
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
               <div>
-                <h3 className="text-base font-black text-gray-900">Dispatch Out / Consumption</h3>
+                <h3 className="text-base font-black text-gray-900">Stock out (boiler use)</h3>
                 <p className="text-xs text-gray-500 mt-0.5">
                   Available balance:{" "}
                   <span className="font-mono font-bold text-gray-900">{qty2(formBalance)} Monds</span>{" "}
@@ -573,7 +631,7 @@ export default function WarehousePage() {
               </div>
               <button
                 onClick={() => setOutForm(null)}
-                className="p-2 text-gray-400 hover:text-gray-700 rounded-lg"
+                className="w-11 h-11 -my-2 -mr-2 flex items-center justify-center text-gray-400 hover:text-gray-700 rounded-full hover:bg-gray-100"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -599,8 +657,8 @@ export default function WarehousePage() {
                     onChange={(e) => setOutForm({ ...outForm, source: e.target.value as OutSource })}
                     className={inputCls}
                   >
-                    <option value="consumption">Consumption (boiler burn)</option>
-                    <option value="transfer">Transfer Out</option>
+                    <option value="consumption">Stock out — consumption (boiler burn)</option>
+                    <option value="transfer">Transfer to another site</option>
                     <option value="adjustment">Adjustment</option>
                   </select>
                 </div>
@@ -610,7 +668,16 @@ export default function WarehousePage() {
                 <select
                   id="out-site"
                   value={outForm.siteId}
-                  onChange={(e) => setOutForm({ ...outForm, siteId: e.target.value })}
+                  onChange={(e) =>
+                    setOutForm({
+                      ...outForm,
+                      siteId: e.target.value,
+                      toSiteId:
+                        outForm.toSiteId === e.target.value
+                          ? sites.find((x) => x.id !== e.target.value)?.id ?? ""
+                          : outForm.toSiteId,
+                    })
+                  }
                   className={inputCls}
                 >
                   {sites.map((s) => (
@@ -620,6 +687,26 @@ export default function WarehousePage() {
                   ))}
                 </select>
               </div>
+              {outForm.source === "transfer" && (
+                <div>
+                  <label className={labelCls} htmlFor="out-to-site">Destination Site *</label>
+                  <select
+                    id="out-to-site"
+                    value={outForm.toSiteId}
+                    onChange={(e) => setOutForm({ ...outForm, toSiteId: e.target.value })}
+                    className={inputCls}
+                  >
+                    <option value="">Select destination…</option>
+                    {sites
+                      .filter((x) => x.id !== outForm.siteId)
+                      .map((x) => (
+                        <option key={x.id} value={x.id}>
+                          {x.name} ({x.city}) — balance {qty2(DemoStore.warehouseBalance(x.id, outForm.fuelItemId))} Monds
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
               <div>
                 <label className={labelCls} htmlFor="out-item">Fuel Item *</label>
                 <select
@@ -639,6 +726,8 @@ export default function WarehousePage() {
                 <label className={labelCls} htmlFor="out-qty">Quantity (Monds) *</label>
                 <input
                   id="out-qty"
+                  aria-invalid={!!formError}
+                  aria-describedby={formError ? "warehouse-form-error" : undefined}
                   type="number"
                   inputMode="decimal"
                   min="0"
@@ -655,12 +744,12 @@ export default function WarehousePage() {
                   id="out-note"
                   value={outForm.note}
                   onChange={(e) => setOutForm({ ...outForm, note: e.target.value })}
-                  placeholder="e.g. Boiler 1 daily burn, transfer to Pepsi 3"
+                  placeholder="e.g. Boiler 1 daily burn"
                   className={inputCls}
                 />
               </div>
               {formError && (
-                <p className="px-3 py-2.5 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                <p id="warehouse-form-error" role="alert" className="px-3 py-2.5 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl">
                   {formError}
                 </p>
               )}
@@ -676,11 +765,10 @@ export default function WarehousePage() {
                 onClick={submitOutForm}
                 className="flex-1 inline-flex items-center justify-center gap-1.5 min-h-[44px] text-sm font-bold text-white bg-[#FF6600] hover:bg-[#E65C00] rounded-xl transition-colors"
               >
-                <Plus className="w-4 h-4" /> Record Dispatch
+                <Plus className="w-4 h-4" /> {outForm.source === "transfer" ? "Record Transfer" : "Record stock out"}
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

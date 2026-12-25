@@ -13,26 +13,27 @@ import {
   BarChart3,
   Users,
 } from "lucide-react";
+import Modal from "./Modal";
 
 const ROLE_GUIDE: { role: string; pages: string }[] = [
   {
     role: "Foreman",
     pages:
-      "Works in the Field App on his phone — fuel loads, steam, expenses, warehouse and his staff's salary. In this console he only sees the Dashboard.",
+      "Works in the Field App on the foreman's phone — fuel loads, steam, expenses, warehouse and staff salary. In this console the foreman only sees the Dashboard.",
   },
   {
     role: "Accounts",
     pages:
-      "Approvals, Fuel Deliveries, Ledgers, Expenses, Reports and Payroll — rates, payments, receipts and the books.",
+      "Dashboard, Approvals, Fuel Deliveries, Ledgers, Expenses, Reports and Payroll — rates, payments, receipts and the books.",
   },
   {
     role: "Plant Manager",
     pages:
-      "Dashboard, Fuel Deliveries, Warehouse, Steam Log, Boilers, Sites and Reports — the whole operation at a glance.",
+      "Dashboard, Fuel Deliveries, Warehouse, Steam Log, Boilers, Sites and Reports — operations only, no ledgers, expenses, payroll or approvals.",
   },
   {
     role: "Admin",
-    pages: "Everything, plus Maintenance and Settings (vendors, sites, users, fuel items, accounts).",
+    pages: "Dashboard, Approvals, Fuel Deliveries, Warehouse, Steam Log, Ledgers, Expenses, Reports, Boilers, Sites, Payroll, Maintenance and Settings (vendors, factories, users, fuel items, accounts).",
   },
 ];
 
@@ -86,19 +87,26 @@ export default function HelpModal({
   };
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-center justify-center px-3 py-6" role="dialog" aria-modal="true" aria-label="Help and getting started">
-      <button aria-label="Close help" onClick={onClose} className="absolute inset-0 bg-black/50 backdrop-blur-[2px] cursor-default" />
-      <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden max-h-full flex flex-col">
+    // Shared Modal: Escape + Tab trap + initial focus (Close) + focus
+    // restore to the opener; backdrop is not a tab stop.
+    <Modal
+      label="Help and getting started"
+      labelledBy="help-dialog-title"
+      describedBy="help-dialog-desc"
+      onClose={onClose}
+      backdropClassName="fixed inset-0 z-[70] flex items-center justify-center px-3 py-6 bg-black/50 backdrop-blur-[2px]"
+      panelClassName="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden max-h-full flex flex-col outline-none"
+    >
         <div className="flex items-start justify-between px-6 pt-6 pb-4 border-b border-gray-100 shrink-0">
           <div className="flex items-center gap-3">
             <span className="w-11 h-11 rounded-2xl bg-orange-50 border border-orange-200 flex items-center justify-center text-[#FF6600]">
               <LifeBuoy className="w-5 h-5" />
             </span>
             <div>
-              <h2 className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)] text-gray-900">
+              <h2 id="help-dialog-title" className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)] text-gray-900">
                 Getting Started
               </h2>
-              <p className="text-xs text-gray-500">How fuel, steam and money move through the system.</p>
+              <p id="help-dialog-desc" className="text-xs text-gray-500">How fuel, steam and money move through the system.</p>
             </div>
           </div>
           <button
@@ -113,10 +121,11 @@ export default function HelpModal({
         <div className="overflow-y-auto px-6 py-5 space-y-6">
           <p className="text-sm text-gray-600 leading-relaxed">
             Vendors send fuel by vehicle load to the factories where our boilers run. The foreman
-            records each load from his phone, the office adds the rate and approves it, and the
+            records each load from the Field App, the office adds the rate and approves it, and the
             ledgers, warehouse stock and reports update by themselves. Steam sold to the factory
-            works the same way. Everything is saved automatically and shared live — everyone sees
-            the same data, so treat shared changes (and especially Reset) with care.
+            works the same way. This is shared demo data — everyone sees the same changes, so treat
+            shared changes (and especially Reset) with care. Entries save on the phone and reach
+            the office when internet is available.
           </p>
 
           <div>
@@ -134,14 +143,14 @@ export default function HelpModal({
                 <span className="w-7 h-7 rounded-full bg-[#FF6600] text-white text-xs font-extrabold flex items-center justify-center shrink-0">3</span>
                 <p className="text-sm text-gray-700 flex items-start gap-1.5">
                   <Search className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
-                  <span><strong>Search anything.</strong> Press <strong>Ctrl+K</strong> and type a vehicle number, a vendor, a factory, a person or a page.</span>
+                  <span><strong>Search anything.</strong> Press <strong>Ctrl/⌘K</strong> (Mac: Cmd+K) and type a vehicle number, a vendor, a factory, a person or a page.</span>
                 </p>
               </li>
               <li className="flex gap-3">
                 <span className="w-7 h-7 rounded-full bg-[#FF6600] text-white text-xs font-extrabold flex items-center justify-center shrink-0">4</span>
                 <p className="text-sm text-gray-700 flex items-start gap-1.5">
                   <RotateCcw className="w-4 h-4 text-[#FF6600] shrink-0 mt-0.5" />
-                  <span><strong>Nothing can break.</strong> This is a demo — try everything. <strong>Reset Demo</strong> in the sidebar puts all the data back the way it was.</span>
+                  <span><strong>Safe to try.</strong> This is demo data — but it is shared, so your changes are visible to everyone, and <strong>Reset Demo</strong> (Admin only) wipes everyone&apos;s demo data back to the start.</span>
                 </p>
               </li>
             </ol>
@@ -152,8 +161,8 @@ export default function HelpModal({
               <strong>Field App first.</strong> When a fuel vehicle arrives at the factory, the
               foreman opens the <strong>Field App</strong> and enters the vehicle number, vendor,
               fuel item and quantity in <strong>Monds</strong>, and attaches the receipt (parchi)
-              photo. He never enters a rate. He does the same for steam by shift and for site
-              expenses like Diesel and Food.
+              photo. The foreman never enters a rate. The same applies to steam by shift and to
+              factory expenses like Diesel and Food.
             </Item>
             <Item icon={ClipboardCheck}>
               <strong>Approvals + rate.</strong> Those entries wait in <strong>Approvals</strong> as
@@ -165,8 +174,8 @@ export default function HelpModal({
             </Item>
             <Item icon={MousePointerClick}>
               <strong>What approval does.</strong> An approved fuel load credits the vendor&apos;s
-              ledger (a PV voucher) and adds the Monds to that factory&apos;s warehouse stock.
-              Approved steam debits the factory client&apos;s ledger (an SV voucher). Approved
+              ledger (a PV — purchase — voucher) and adds the Monds to that factory&apos;s warehouse stock.
+              Approved steam debits the factory client&apos;s ledger (an SV — steam sale — voucher). Approved
               expenses come out of cash or bank. All of it happens on its own — there is no
               separate voucher or invoice step.
             </Item>
@@ -178,12 +187,12 @@ export default function HelpModal({
               from that vendor (vehicle, item, Monds, rate, amount), every payment, and the
               balance we still owe. <strong>Client</strong>: every steam sale to that factory,
               every receipt, and what they still owe us. <strong>Bank &amp; Cash</strong>: the
-              Alfalah Bank BPT account and the Cash Account, line by line with cheque numbers.
+              Alfalah Bank account (named BPT in the books) and the Cash Account, line by line with cheque numbers.
             </Item>
             <Item icon={MousePointerClick}>
               <strong>Payments and receipts</strong> are recorded from Ledgers. Paying a vendor by
-              cheque creates a CP voucher; a client&apos;s cheque received creates a CR voucher.
-              Cash needs no cheque number. The party ledger and the bank/cash ledger both move
+              cheque creates a CP (cheque paid) voucher; a client&apos;s cheque received creates a CR (cheque received) voucher.
+              Cash needs no cheque number. The vendor/client ledger and the bank/cash ledger both move
               together, so they always agree.
             </Item>
           </Section>
@@ -191,13 +200,13 @@ export default function HelpModal({
           <Section title="Warehouse, expenses and steam">
             <Item icon={Warehouse}>
               <strong>Warehouse</strong> shows fuel stock at each factory, item by item: received
-              (approved loads) minus dispatched/consumed (the foreman&apos;s out-entries from the
-              app) equals the balance on hand. You can also record a dispatch-out here.
+              (approved loads) minus stock out (boiler use and other out-entries from the app)
+              equals the balance on hand. You can also record stock out here.
             </Item>
             <Item icon={MousePointerClick}>
-              <strong>Expenses</strong> lists every site expense by category — Diesel, Fuel, Food,
+              <strong>Expenses</strong> lists every factory expense by category — Diesel, Fuel, Food,
               Purchase, Salary, Entertainment, Misc — with category totals on top. Foreman
-              expenses wait in Approvals; expenses you add here in the office can go straight in.
+              expenses wait in Approvals; entries added here in the office are approved straight away.
             </Item>
             <Item icon={MousePointerClick}>
               <strong>Steam Log</strong> is the shift-wise steam record per factory. Approved
@@ -210,7 +219,7 @@ export default function HelpModal({
               <strong>Reports</strong> is where the month-end answers live: Raw Items Received
               (vendor-wise or factory-wise, Monds and value), Vendor Report, Factory Report,
               Vendor × Factory, Expense Report, Warehouse Stock, Steam Report and the cheque
-              register. Pick a date range, then print or download CSV. Only approved entries are
+              register. Pick a date range, then print or download a CSV file (opens in Excel). Only approved entries are
               counted — pending ones are shown as a separate note.
             </Item>
           </Section>
@@ -218,7 +227,7 @@ export default function HelpModal({
           <Section title="Payroll">
             <Item icon={Users}>
               <strong>Payroll</strong> keeps each foreman&apos;s staff per factory and their
-              monthly salary. Mark a salary paid here, or the foreman disburses it from the Field
+              monthly salary. Admin or Accounts can mark a salary paid here, or the foreman disburses it from the Field
               App — paid salary comes out of the Cash Account automatically.
             </Item>
           </Section>
@@ -246,7 +255,6 @@ export default function HelpModal({
             Close
           </button>
         </div>
-      </div>
-    </div>
+    </Modal>
   );
 }

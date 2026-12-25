@@ -5,13 +5,19 @@ import Link from "next/link";
 import {
   CircleCheck,
   Clock,
+  HardDrive,
   Hourglass,
   RefreshCw,
   Wifi,
   WifiOff,
 } from "lucide-react";
-import { DemoStore, getSyncStatus, subscribeSyncStatus } from "../../../demo-store";
-import type { SyncStatus } from "../../../demo-store";
+import { DemoStore } from "../../../demo-store";
+import {
+  forceSyncNow,
+  getSyncDetail,
+  subscribeSyncDetail,
+  type SyncDetail,
+} from "../../../demo-store-sync";
 import {
   PageHeader,
   SiteBar,
@@ -23,15 +29,16 @@ import {
 export default function FieldSyncPage() {
   const ctx = useFieldContext();
   const [online, setOnline] = useState(true);
-  const [sync, setSync] = useState<SyncStatus>(() => getSyncStatus());
+  const [detail, setDetail] = useState<SyncDetail>(() => getSyncDetail());
   const [checkedAt, setCheckedAt] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
 
   useEffect(() => {
     const update = () => setOnline(navigator.onLine);
     update();
     window.addEventListener("online", update);
     window.addEventListener("offline", update);
-    const unsub = subscribeSyncStatus(setSync);
+    const unsub = subscribeSyncDetail(setDetail);
     return () => {
       window.removeEventListener("online", update);
       window.removeEventListener("offline", update);
@@ -49,7 +56,56 @@ export default function FieldSyncPage() {
     (e) => isMine(ctx, e) && e.status === "pending"
   ).length;
 
+  const sync = detail.status;
   const live = online && sync === "live";
+  // "Saved on this phone" and "reached the office" are different
+  // states; only a clean live sync means the office has everything.
+  const unsynced = detail.pendingCount > 0;
+  const storageFull = sync === "storage-full" || detail.storageFull;
+
+  const heading = !online
+    ? "Offline — internet nahi"
+    : storageFull
+      ? "Phone storage full hai"
+      : sync === "live"
+        ? "Live — sab sync hai"
+        : sync === "syncing"
+          ? "Sync ho raha hai…"
+          : unsynced
+            ? "Entries phone par save hain"
+            : "Server se rabta nahi";
+
+  const subcopy = detail.memoryOnly && unsynced
+    ? "Entry abhi sirf is phone mein hai, office tak nahi pohanchi — sync mukammal honay tak app band/delete na karein. Internet on karke dobara sync karein."
+    : detail.payloadTooLarge
+      ? "Photos/entries bohat bari hain, is liye sync ruk gaya hai. Entries phone par save hain; purani photo entries delete karein ya office se rabta karein. Nayi photo wali entry abhi na karein."
+      : !online
+        ? "Entries is phone par save hain, office tak abhi nahi pohanchi. Internet aate hi khud chali jayengi."
+        : storageFull && unsynced
+          ? "Storage full honay ki wajah se kuch entries office tak nahi pohanchi. Gallery/photos se jagah khali karein, phir dobara sync karein. Tab tak app delete na karein."
+      : storageFull
+        ? "Entries office pohanch gayi hain, lekin phone storage full hai — nayi photo wali entries ruk sakti hain. Jagah khali karein."
+        : sync === "live"
+          ? "Aapki entries office tak pohanch gayi hain, aur approvals yahan aa jate hain."
+          : unsynced
+            ? "Entries is phone par save hain, office tak abhi nahi pohanchi. Sync mukammal honay ka wait karein ya dobara check karein."
+            : "Thora wait karein — data khud dobara sync ho jayega.";
+
+  const refresh = async () => {
+    if (refreshing) return;
+    setRefreshing(true);
+    setOnline(navigator.onLine);
+    try {
+      // Actually force a push+pull cycle, not just a status re-read.
+      const next = await forceSyncNow();
+      setDetail(next);
+    } finally {
+      setRefreshing(false);
+      setCheckedAt(
+        new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi" })
+      );
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -71,25 +127,33 @@ export default function FieldSyncPage() {
                     : "bg-red-50 text-red-600"
               }`}
             >
-              {online ? <Wifi className="w-6 h-6" /> : <WifiOff className="w-6 h-6" />}
+              {storageFull ? (
+                <HardDrive className="w-6 h-6" />
+              ) : online ? (
+                <Wifi className="w-6 h-6" />
+              ) : (
+                <WifiOff className="w-6 h-6" />
+              )}
             </span>
             <div className="min-w-0">
-              <div className="text-base font-extrabold text-gray-900">
-                {!online
-                  ? "Offline — internet nahi"
-                  : sync === "live"
-                    ? "Live — sab sync hai"
-                    : sync === "syncing"
-                      ? "Sync ho raha hai…"
-                      : "Server se rabta nahi"}
-              </div>
-              <div className="text-xs text-gray-500 font-medium">
-                {!online
-                  ? "Entries phone par save hain; internet aate hi office ko chali jayengi."
-                  : sync === "live"
-                    ? "Office ko aapki entries foran dikhti hain, aur approvals yahan aa jate hain."
-                    : "Thora wait karein — data khud dobara sync ho jayega."}
-              </div>
+              <div className="text-base font-extrabold text-gray-900">{heading}</div>
+              <div className="text-xs text-gray-500 font-medium">{subcopy}</div>
+              {unsynced && (
+                <div className="text-xs text-amber-700 font-bold mt-1">
+                  {detail.pendingCount} collection
+                  {detail.pendingCount === 1 ? "" : "s"} sync baaki hai
+                </div>
+              )}
+              {detail.lastError && !live && (
+                <div className="text-xs text-red-600 font-medium mt-1">
+                  {detail.lastError}
+                </div>
+              )}
+              {detail.notice && (
+                <div className="text-xs text-blue-700 font-medium mt-1">
+                  {detail.notice}
+                </div>
+              )}
             </div>
           </div>
           <span
@@ -99,22 +163,28 @@ export default function FieldSyncPage() {
                 : "bg-amber-50 text-amber-700 border-amber-200"
             }`}
           >
-            {live ? "LIVE" : sync.toUpperCase()}
+            {live
+              ? "LIVE — pohanch gaya"
+              : storageFull
+                ? "Storage full hai"
+                : sync === "pending"
+                  ? "Intezar — sync baaki"
+                  : sync === "syncing"
+                    ? "Sync ho raha hai"
+                    : "Offline — phone par save"}
           </span>
         </div>
 
         <button
           type="button"
+          disabled={refreshing}
           onClick={() => {
-            setOnline(navigator.onLine);
-            setSync(getSyncStatus());
-            setCheckedAt(
-              new Date().toLocaleTimeString("en-GB", { timeZone: "Asia/Karachi" })
-            );
+            void refresh();
           }}
-          className="w-full min-h-[52px] bg-gray-900 active:bg-black text-white font-extrabold text-sm rounded-2xl flex items-center justify-center gap-2"
+          className="w-full min-h-[52px] bg-gray-900 active:bg-black disabled:opacity-60 text-white font-extrabold text-sm rounded-2xl flex items-center justify-center gap-2"
         >
-          <RefreshCw className="w-4 h-4" /> Dobara check karein
+          <RefreshCw className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`} />
+          {refreshing ? "Sync ho raha hai…" : "Abhi sync karein"}
         </button>
         {checkedAt && (
           <p className="text-xs text-gray-400 font-medium text-center">
@@ -129,9 +199,9 @@ export default function FieldSyncPage() {
         </h2>
         <ul className="divide-y divide-gray-100 text-sm">
           {[
-            { href: "/f/fuel-entry", label: "Fuel loads pending", count: pendingFuel },
-            { href: "/f/expenses", label: "Expenses pending", count: pendingExpenses },
-            { href: "/f/steam", label: "Steam logs pending", count: pendingSteam },
+            { href: "/f/fuel-entry", label: "Fuel loads — approval pending", count: pendingFuel },
+            { href: "/f/expenses", label: "Expenses — approval pending", count: pendingExpenses },
+            { href: "/f/steam", label: "Steam logs — approval pending", count: pendingSteam },
           ].map((row) => (
             <li key={row.href}>
               <Link
@@ -154,8 +224,9 @@ export default function FieldSyncPage() {
         </ul>
         <p className="text-xs text-gray-400 mt-2 flex items-start gap-1.5">
           <Clock className="w-3.5 h-3.5 mt-px shrink-0" />
-          Pending ka matlab hai entry office tak pohanch gayi hai — rate/approval office
-          lagayega. Approve hote hi status yahan badal jayega.
+          {live
+            ? "Pending ka matlab hai entry office tak pohanch gayi hai — rate/approval office lagayega. Approve hote hi status yahan badal jayega."
+            : "Pending entries is phone par save hain. Office tak pohanchna sync par hai — upar wala status LIVE ho to samjhein pohanch gayi, phir rate/approval office lagayega."}
         </p>
       </section>
 

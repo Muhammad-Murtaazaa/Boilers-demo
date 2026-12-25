@@ -23,6 +23,7 @@ import {
   type FuelEntry,
   type SteamEntry,
 } from "../../demo-store";
+import Modal from "../_components/Modal";
 
 // ---- formatting helpers (duplicated per module by design) ----
 const fmtRs = (n: number) =>
@@ -32,6 +33,10 @@ const fmtRs = (n: number) =>
   })}`;
 const fmtNum = (n: number, dp = 2) =>
   n.toLocaleString("en-US", { maximumFractionDigits: dp });
+// Exact operands for the live calc line: no display-rounding mismatch
+// between the printed qty × rate and the charged amount (S2 D-06).
+const fmtExact = (n: number) =>
+  n.toLocaleString("en-US", { maximumFractionDigits: 6 });
 const fmtDate = (iso: string) => {
   const [y, m, d] = iso.split("-");
   return y && m && d ? `${d}/${m}/${y}` : iso;
@@ -98,6 +103,88 @@ function ViaPill({ via }: { via: "app" | "admin" }) {
   );
 }
 
+// Hoisted out of the page body: defining it inline remounted every header
+// on each render and dropped keyboard focus (S2 D-04).
+function SortHeader({
+  label,
+  sortKey: key,
+  align = "left",
+  first = false,
+  activeKey,
+  dir,
+  onSort,
+}: {
+  label: string;
+  sortKey: SortKey;
+  align?: "left" | "right";
+  first?: boolean;
+  activeKey: SortKey;
+  dir: 1 | -1;
+  onSort: (key: SortKey) => void;
+}) {
+  const active = activeKey === key;
+  return (
+    <th scope="col"
+      aria-sort={active ? (dir === 1 ? "ascending" : "descending") : undefined}
+      className={`${first ? "pl-5 pr-3" : "px-3"} py-3 font-bold ${align === "right" ? "text-right" : ""}`}
+    >
+      <button
+        onClick={() => onSort(key)}
+        className={`inline-flex items-center gap-1 min-h-[44px] uppercase tracking-wider hover:text-[#FF6600] ${
+          active ? "text-[#FF6600]" : ""
+        }`}
+        aria-label={`Sort by ${label}`}
+      >
+        {label}
+        {active ? (
+          dir === 1 ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
+        ) : (
+          <ArrowUpDown className="w-3 h-3 opacity-40" />
+        )}
+      </button>
+    </th>
+  );
+}
+
+// Receipt/expense photo: click to zoom (lightbox), broken data-URL falls
+// back to a clear placeholder instead of the browser glyph (S2 D-03).
+function PhotoBlock({
+  photo,
+  alt,
+  onZoom,
+}: {
+  photo: string | null;
+  alt: string;
+  onZoom: (photo: string, alt: string) => void;
+}) {
+  const [broken, setBroken] = useState(false);
+  if (!photo || broken) {
+    return (
+      <div className="flex items-center gap-3 rounded-2xl border border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-sm text-gray-500">
+        <ImageIcon className="w-5 h-5 shrink-0 text-gray-400" />
+        {photo ? "Photo could not be loaded (broken image data)." : "No receipt photo was attached to this entry."}
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => onZoom(photo, alt)}
+      className="block w-full cursor-zoom-in"
+      aria-label={`${alt} — click to enlarge`}
+      title="Click to enlarge"
+    >
+      {/* Receipt photos are user-uploaded data URLs — plain img on purpose. */}
+      <img
+        src={photo}
+        alt={alt}
+        onError={() => setBroken(true)}
+        className="w-full max-h-72 object-contain rounded-2xl border border-gray-200 bg-gray-50"
+      />
+    </button>
+  );
+}
+
 const inputCls =
   "min-h-[44px] rounded-xl border border-gray-300 bg-white px-3 text-sm font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FF6600] focus:border-[#FF6600]";
 const labelCls = "block text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-1";
@@ -119,14 +206,21 @@ export default function ApprovalsPage() {
   const [rateInput, setRateInput] = useState("");
   const [rejectReason, setRejectReason] = useState("");
   const [modalError, setModalError] = useState<string | null>(null);
+  const [confirmReject, setConfirmReject] = useState(false);
+  const [confirmApprove, setConfirmApprove] = useState(false);
+  const [photoZoom, setPhotoZoom] = useState<{ src: string; alt: string } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   useEffect(() => {
     setReady(true);
-    // Allow deep links like /approvals?tab=steam (dashboard / search).
+    // Allow deep links like /approvals?tab=steam (dashboard / search) and
+    // /approvals?tab=fuel&search=<vehicle no> (GlobalSearch vehicle hits).
     try {
-      const t = new URLSearchParams(window.location.search).get("tab");
+      const params = new URLSearchParams(window.location.search);
+      const t = params.get("tab");
       if (t === "fuel" || t === "steam" || t === "expenses") setTab(t);
+      const searchParam = params.get("search");
+      if (searchParam) setSearch(searchParam);
     } catch {
       // ignore
     }
@@ -193,7 +287,7 @@ export default function ApprovalsPage() {
       const cmp =
         typeof va === "number" && typeof vb === "number"
           ? va - vb
-          : String(va).localeCompare(String(vb));
+          : String(va).localeCompare(String(vb), undefined, { numeric: true });
       return cmp * sortDir;
     });
 
@@ -286,6 +380,8 @@ export default function ApprovalsPage() {
     setSelected({ kind, id });
     setRejectReason("");
     setModalError(null);
+    setConfirmReject(false);
+    setConfirmApprove(false);
     if (kind === "fuel") {
       const entry = data.fuel.find((e) => e.id === id);
       const vendor = entry ? data.vendors.find((v) => v.id === entry.vendorId) : undefined;
@@ -311,45 +407,118 @@ export default function ApprovalsPage() {
     }
   };
 
+  const focusNextReview = () => {
+    window.setTimeout(() => {
+      const next = document.querySelector<HTMLElement>("[data-pending-review='true']");
+      const heading = document.querySelector<HTMLElement>("[data-approvals-heading]");
+      (next ?? heading)?.focus();
+    }, 60);
+  };
+
   const closeModal = () => {
     setSelected(null);
     setModalError(null);
     setRejectReason("");
+    setConfirmReject(false);
+    setConfirmApprove(false);
+    setPhotoZoom(null);
   };
 
-  const approverName = data.activeUser?.name ?? "Admin";
+  // Never fabricate attribution: actual active user, else "Unknown" (D-09).
+  const approverName = data.activeUser?.name ?? "Unknown";
   const rate = Number(rateInput);
-  const rateValid = Number.isFinite(rate) && rate > 0;
+  const liveQty =
+    selected?.kind === "fuel"
+      ? data.fuel.find((e) => e.id === selected.id)?.qtyMonds ?? 0
+      : selected?.kind === "steam"
+        ? data.steam.find((e) => e.id === selected.id)?.tons ?? 0
+        : 0;
+  const liveAmount = Math.round(liveQty * rate * 100) / 100;
+  // Mirror the store's refusals up front with the real reason, instead of
+  // reporting every null as "already processed" (S2 D-01/D-05).
+  const rateError: string | null =
+    selected?.kind === "expenses"
+      ? null
+      : !Number.isFinite(rate) || rateInput.trim() === ""
+        ? "Enter a rate above zero to approve."
+        : rate === 0
+          ? "Rate is 0 — the usual/site rate is not set. Enter a rate above zero to approve."
+          : rate < 0
+            ? "Rate cannot be negative."
+            : rate > 10_000_000
+              ? "Rate is above the Rs. 10,000,000 limit — check for an extra zero."
+              : liveAmount <= 0
+                ? "This rate makes the amount round to Rs. 0 — enter a higher rate."
+                : null;
+  const rateValid = rateError === null;
 
   const handleApprove = () => {
     if (!selected) return;
+    if (selected.kind !== "expenses" && !rateValid) {
+      return setModalError(rateError ?? "Enter a rate above zero to approve.");
+    }
+    if (selected.kind === "expenses") {
+      const expense = data.expenses.find((e) => e.id === selected.id);
+      if (expense) {
+        const account = DemoStore.getAccounts().find((a) => a.kind === expense.paidFrom);
+        const bal = account ? DemoStore.accountBalance(account.id) : null;
+        if (bal === null || expense.amount > bal) {
+          return setModalError(
+            `Could not approve: approving ${fmtRs(expense.amount)} would overdraw ${expense.paidFrom === "bank" ? "Bank" : "Cash"}${bal !== null ? ` (balance ${fmtRs(bal)})` : " (no such account)"}. Record a receipt / top up the account first, then approve.`
+          );
+        }
+      }
+    }
+    // Two-step confirm like Reject: approval posts to ledgers/stock and
+    // cannot be undone, and the buttons sit side by side (S2 D-02).
+    if (!confirmApprove) {
+      setConfirmApprove(true);
+      setConfirmReject(false);
+      setModalError(
+        selected.kind === "fuel"
+          ? `Approve ${fmtRs(liveAmount)}? This credits the vendor ledger and stocks the fuel in — it cannot be undone. Click "Confirm approve" to proceed.`
+          : selected.kind === "steam"
+            ? `Approve ${fmtRs(liveAmount)}? This debits the client ledger — it cannot be undone. Click "Confirm approve" to proceed.`
+            : `Approve this expense? It posts to the Bank/Cash ledger and cannot be undone. Click "Confirm approve" to proceed.`
+      );
+      return;
+    }
+    setConfirmApprove(false);
     setModalError(null);
     if (selected.kind === "fuel") {
-      if (!rateValid) return setModalError("Enter a rate per Mond greater than zero.");
       const result = DemoStore.approveFuelEntry(selected.id, rate, approverName);
-      if (!result) return setModalError("Could not approve — this entry may already have been processed.");
+      if (!result) return setModalError("Could not save: this entry is no longer pending (already processed), or the rate/amount is outside accepted limits.");
       setNotice(
-        `Fuel entry ${result.entryNo} approved at Rs. ${fmtNum(rate)}/Mond — ${fmtRs(result.amount ?? 0)} credited to the vendor ledger${result.voucherNo ? ` (${result.voucherNo})` : ""} and stocked in at the factory.`
+        `Fuel entry ${result.entryNo} approved at Rs. ${fmtNum(rate)}/Mond — ${fmtRs(result.amount ?? 0)} credited to the vendor ledger${result.voucherNo ? ` (PV — purchase — voucher ${result.voucherNo})` : ""} and stocked in at the factory.`
       );
     } else if (selected.kind === "steam") {
-      if (!rateValid) return setModalError("Enter a rate per ton greater than zero.");
       const result = DemoStore.approveSteamEntry(selected.id, rate, approverName);
-      if (!result) return setModalError("Could not approve — this entry may already have been processed.");
+      if (!result) return setModalError("Could not save: this entry is no longer pending (already processed), or the rate/amount is outside accepted limits.");
       setNotice(
-        `Steam entry ${result.entryNo} approved at Rs. ${fmtNum(rate)}/ton — ${fmtRs(result.amount ?? 0)} debited to the client ledger${result.voucherNo ? ` (${result.voucherNo})` : ""}.`
+        `Steam entry ${result.entryNo} approved at Rs. ${fmtNum(rate)}/ton — ${fmtRs(result.amount ?? 0)} debited to the factory client ledger${result.voucherNo ? ` (SV — steam sale — voucher ${result.voucherNo})` : ""}.`
       );
     } else {
       const result = DemoStore.approveExpense(selected.id, approverName);
-      if (!result) return setModalError("Could not approve — this expense may already have been processed.");
+      if (!result) return setModalError("Could not approve — this expense may already have been processed, or it would overdraw Bank/Cash.");
       setNotice(`Expense ${result.entryNo} (${result.category}, ${fmtRs(result.amount)}) approved.`);
     }
     closeModal();
+    focusNextReview();
   };
 
   const handleReject = () => {
     if (!selected) return;
     const reason = rejectReason.trim();
     if (!reason) return setModalError("Write a reason so the foreman knows what to fix.");
+    if (reason.length > 1000) return setModalError("Reason is too long — keep it under 1,000 characters.");
+    // Two-step confirm: Reject sits next to Approve and is final for the entry.
+    if (!confirmReject) {
+      setConfirmReject(true);
+      setConfirmApprove(false);
+      setModalError(`Reject this entry? The foreman will see: "${reason}". Click "Confirm reject" to proceed, or edit the reason to cancel.`);
+      return;
+    }
+    setConfirmReject(false);
     setModalError(null);
     const result =
       selected.kind === "fuel"
@@ -357,39 +526,11 @@ export default function ApprovalsPage() {
         : selected.kind === "steam"
           ? DemoStore.rejectSteamEntry(selected.id, reason, approverName)
           : DemoStore.rejectExpense(selected.id, reason, approverName);
-    if (!result) return setModalError("Could not reject — this entry may already have been processed.");
+    if (!result) return setModalError("Could not reject — enter a reason first; and the entry must still be pending (it may already have been processed).");
     setNotice(`Entry ${result.entryNo} rejected: ${reason}`);
     closeModal();
+    focusNextReview();
   };
-
-  const SortHeader = ({
-    label,
-    sortKey: key,
-    align = "left",
-    first = false,
-  }: {
-    label: string;
-    sortKey: SortKey;
-    align?: "left" | "right";
-    first?: boolean;
-  }) => (
-    <th className={`${first ? "pl-5 pr-3" : "px-3"} py-3 font-bold ${align === "right" ? "text-right" : ""}`}>
-      <button
-        onClick={() => toggleSort(key)}
-        className={`inline-flex items-center gap-1 min-h-[32px] uppercase tracking-wider hover:text-[#FF6600] ${
-          sortKey === key ? "text-[#FF6600]" : ""
-        }`}
-        aria-label={`Sort by ${label}`}
-      >
-        {label}
-        {sortKey === key ? (
-          sortDir === 1 ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-        ) : (
-          <ArrowUpDown className="w-3 h-3 opacity-40" />
-        )}
-      </button>
-    </th>
-  );
 
   const sectionHeader = (status: EntryStatus, count: number) => (
     <div
@@ -426,8 +567,14 @@ export default function ApprovalsPage() {
     </div>
   );
 
-  const reviewButton = (kind: Tab, entry: { id: string; status: EntryStatus }) => (
+  const reviewButton = (
+    kind: Tab,
+    entry: { id: string; status: EntryStatus; entryNo: string },
+    party: string
+  ) => (
     <button
+      data-pending-review={entry.status === "pending" ? "true" : undefined}
+      aria-label={`${entry.status === "pending" ? "Review" : "View"} ${entry.entryNo}${party ? `, ${party}` : ""}`}
       onClick={() => openReview(kind, entry.id)}
       className={`inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-full text-sm font-bold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600] ${
         entry.status === "pending"
@@ -487,21 +634,6 @@ export default function ApprovalsPage() {
     </div>
   );
 
-  const photoBlock = (photo: string | null, alt: string) =>
-    photo ? (
-      // Receipt photos are user-uploaded data URLs — plain img on purpose.
-      <img
-        src={photo}
-        alt={alt}
-        className="w-full max-h-72 object-contain rounded-2xl border border-gray-200 bg-gray-50"
-      />
-    ) : (
-      <div className="flex items-center gap-3 rounded-2xl border border-dashed border-gray-300 bg-gray-50 px-4 py-5 text-sm text-gray-500">
-        <ImageIcon className="w-5 h-5 shrink-0 text-gray-400" />
-        No receipt photo was attached to this entry.
-      </div>
-    );
-
   const tabs: { key: Tab; label: string; icon: React.ElementType }[] = [
     { key: "fuel", label: "Fuel Entries", icon: Truck },
     { key: "steam", label: "Steam", icon: Gauge },
@@ -509,8 +641,9 @@ export default function ApprovalsPage() {
   ];
 
   const hasFilters =
-    search || statusFilter !== "all" || vendorFilter !== "all" || siteFilter !== "all" ||
-    categoryFilter !== "all" || dateFrom || dateTo;
+    search || statusFilter !== "all" || siteFilter !== "all" || dateFrom || dateTo ||
+    (tab === "fuel" && vendorFilter !== "all") ||
+    (tab === "expenses" && categoryFilter !== "all");
 
   const clearFilters = () => {
     setSearch("");
@@ -525,7 +658,11 @@ export default function ApprovalsPage() {
   return (
     <div className="space-y-5">
       <div>
-        <h2 className="text-xl font-extrabold tracking-tight font-[family-name:var(--font-display)]">
+        <h2
+          data-approvals-heading
+          tabIndex={-1}
+          className="text-xl font-extrabold tracking-tight font-[family-name:var(--font-display)] outline-none"
+        >
           Approvals
         </h2>
         <p className="text-sm text-gray-500 mt-1">
@@ -615,7 +752,7 @@ export default function ApprovalsPage() {
             </div>
           )}
           <div>
-            <label htmlFor="ap-site" className={labelCls}>Factory / Site</label>
+            <label htmlFor="ap-site" className={labelCls}>Factory</label>
             <select id="ap-site" value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={`${inputCls} w-full`}>
               <option value="all">All factories</option>
               {data.sites.map((s) => (
@@ -664,18 +801,18 @@ export default function ApprovalsPage() {
                 <table className="w-full text-sm min-w-[980px]">
                   <thead>
                     <tr className="bg-gray-50 text-left text-[11px] text-gray-400 sticky top-0">
-                      <SortHeader label="Entry" sortKey="entryNo" first />
-                      <SortHeader label="Date" sortKey="date" />
-                      <SortHeader label="Vehicle" sortKey="vehicle" />
-                      <SortHeader label="Vendor" sortKey="party" />
-                      <SortHeader label="Factory" sortKey="site" />
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider">Item</th>
-                      <SortHeader label="Monds" sortKey="qty" align="right" />
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider text-right">Rate</th>
-                      <SortHeader label="Amount" sortKey="amount" align="right" />
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider">Entered by</th>
-                      <SortHeader label="Status" sortKey="status" />
-                      <th className="px-5 py-3" aria-label="Action" />
+                      <SortHeader label="Entry" sortKey="entryNo" first activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Date" sortKey="date" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Vehicle" sortKey="vehicle" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Vendor" sortKey="party" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Factory" sortKey="site" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider">Item</th>
+                      <SortHeader label="Monds" sortKey="qty" align="right" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider text-right">Rate</th>
+                      <SortHeader label="Amount" sortKey="amount" align="right" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider">Entered by</th>
+                      <SortHeader label="Status" sortKey="status" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-5 py-3" aria-label="Action" />
                     </tr>
                   </thead>
                   <tbody>
@@ -696,7 +833,7 @@ export default function ApprovalsPage() {
                         </td>
                         <td className="px-3 py-3">{enteredCell(e.enteredBy, e.enteredVia)}</td>
                         <td className="px-3 py-3"><StatusPill status={e.status} /></td>
-                        <td className="px-5 py-3 text-right">{reviewButton("fuel", e)}</td>
+                        <td className="px-5 py-3 text-right">{reviewButton("fuel", e, `${data.vendorName.get(e.vendorId) ?? ""}, vehicle ${e.vehicleNo}`)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -718,17 +855,17 @@ export default function ApprovalsPage() {
                 <table className="w-full text-sm min-w-[860px]">
                   <thead>
                     <tr className="bg-gray-50 text-left text-[11px] text-gray-400 sticky top-0">
-                      <SortHeader label="Entry" sortKey="entryNo" first />
-                      <SortHeader label="Date" sortKey="date" />
-                      <SortHeader label="Factory" sortKey="site" />
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider">Boiler</th>
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider">Shift</th>
-                      <SortHeader label="Tons" sortKey="qty" align="right" />
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider text-right">Rate / ton</th>
-                      <SortHeader label="Amount" sortKey="amount" align="right" />
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider">Entered by</th>
-                      <SortHeader label="Status" sortKey="status" />
-                      <th className="px-5 py-3" aria-label="Action" />
+                      <SortHeader label="Entry" sortKey="entryNo" first activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Date" sortKey="date" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Factory" sortKey="site" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider">Boiler</th>
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider">Shift</th>
+                      <SortHeader label="Tons" sortKey="qty" align="right" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider text-right">Rate / ton</th>
+                      <SortHeader label="Amount" sortKey="amount" align="right" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider">Entered by</th>
+                      <SortHeader label="Status" sortKey="status" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-5 py-3" aria-label="Action" />
                     </tr>
                   </thead>
                   <tbody>
@@ -750,7 +887,7 @@ export default function ApprovalsPage() {
                         </td>
                         <td className="px-3 py-3">{enteredCell(e.enteredBy, e.enteredVia)}</td>
                         <td className="px-3 py-3"><StatusPill status={e.status} /></td>
-                        <td className="px-5 py-3 text-right">{reviewButton("steam", e)}</td>
+                        <td className="px-5 py-3 text-right">{reviewButton("steam", e, `${data.siteName.get(e.siteId) ?? ""}, ${e.shift} shift`)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -772,16 +909,16 @@ export default function ApprovalsPage() {
                 <table className="w-full text-sm min-w-[860px]">
                   <thead>
                     <tr className="bg-gray-50 text-left text-[11px] text-gray-400 sticky top-0">
-                      <SortHeader label="Entry" sortKey="entryNo" first />
-                      <SortHeader label="Date" sortKey="date" />
-                      <SortHeader label="Factory" sortKey="site" />
-                      <SortHeader label="Category" sortKey="party" />
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider">Note</th>
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider">Paid from</th>
-                      <SortHeader label="Amount" sortKey="amount" align="right" />
-                      <th className="px-3 py-3 font-bold uppercase tracking-wider">Entered by</th>
-                      <SortHeader label="Status" sortKey="status" />
-                      <th className="px-5 py-3" aria-label="Action" />
+                      <SortHeader label="Entry" sortKey="entryNo" first activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Date" sortKey="date" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Factory" sortKey="site" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <SortHeader label="Category" sortKey="party" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider">Note</th>
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider">Paid from</th>
+                      <SortHeader label="Amount" sortKey="amount" align="right" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-3 py-3 font-bold uppercase tracking-wider">Entered by</th>
+                      <SortHeader label="Status" sortKey="status" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                      <th scope="col" className="px-5 py-3" aria-label="Action" />
                     </tr>
                   </thead>
                   <tbody>
@@ -800,7 +937,7 @@ export default function ApprovalsPage() {
                         <td className="px-3 py-3 text-right tabular-nums font-bold">{fmtRs(e.amount)}</td>
                         <td className="px-3 py-3">{enteredCell(e.enteredBy, e.enteredVia)}</td>
                         <td className="px-3 py-3"><StatusPill status={e.status} /></td>
-                        <td className="px-5 py-3 text-right">{reviewButton("expenses", e)}</td>
+                        <td className="px-5 py-3 text-right">{reviewButton("expenses", e, `${e.category}, ${data.siteName.get(e.siteId) ?? ""}`)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -813,14 +950,12 @@ export default function ApprovalsPage() {
 
       {/* Review / approve modal */}
       {selected && modalEntry && (
-        <div
-          className="fixed inset-0 z-[70] flex items-center justify-center px-3 py-6"
-          role="dialog"
-          aria-modal="true"
-          aria-label={`Review ${modalEntry.entryNo}`}
+        <Modal
+          label={`Review ${modalEntry.entryNo}`}
+          onClose={closeModal}
+          backdropClassName="fixed inset-0 z-[70] flex items-center justify-center px-3 py-6 bg-black/50 backdrop-blur-[2px]"
+          panelClassName="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden max-h-full flex flex-col"
         >
-          <button aria-label="Close" onClick={closeModal} className="absolute inset-0 bg-black/50 backdrop-blur-[2px] cursor-default" />
-          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden max-h-full flex flex-col">
             <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-gray-100 shrink-0">
               <div>
                 <h3 className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)]">
@@ -911,13 +1046,21 @@ export default function ApprovalsPage() {
               {selectedFuel && (
                 <div>
                   <div className={labelCls}>Receipt photo</div>
-                  {photoBlock(selectedFuel.receiptPhoto, `Receipt for vehicle ${selectedFuel.vehicleNo}`)}
+                  <PhotoBlock
+                    photo={selectedFuel.receiptPhoto}
+                    alt={`Receipt for vehicle ${selectedFuel.vehicleNo}`}
+                    onZoom={(src, alt) => setPhotoZoom({ src, alt })}
+                  />
                 </div>
               )}
               {selectedExpense && (
                 <div>
                   <div className={labelCls}>Photo</div>
-                  {photoBlock(selectedExpense.photo, `Photo for expense ${selectedExpense.entryNo}`)}
+                  <PhotoBlock
+                    photo={selectedExpense.photo}
+                    alt={`Photo for expense ${selectedExpense.entryNo}`}
+                    onZoom={(src, alt) => setPhotoZoom({ src, alt })}
+                  />
                 </div>
               )}
 
@@ -936,31 +1079,28 @@ export default function ApprovalsPage() {
                     min="0"
                     step="any"
                     value={rateInput}
-                    onChange={(e) => setRateInput(e.target.value)}
+                    max="10000000"
+                    onChange={(e) => { setConfirmApprove(false); setRateInput(e.target.value); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") handleApprove(); }}
                     className={`${inputCls} w-full text-lg font-extrabold tabular-nums`}
                     aria-describedby="ap-live-amount"
                   />
                   <div id="ap-live-amount" className="mt-2 text-sm text-gray-700 tabular-nums">
                     {selectedFuel &&
                       (rateValid
-                        ? `${fmtNum(selectedFuel.qtyMonds)} Monds × Rs. ${fmtNum(rate)} = `
-                        : `${fmtNum(selectedFuel.qtyMonds)} Monds × rate = `)}
+                        ? `${fmtExact(selectedFuel.qtyMonds)} Monds × Rs. ${fmtExact(rate)} = `
+                        : `${fmtExact(selectedFuel.qtyMonds)} Monds × rate = `)}
                     {selectedSteam &&
                       (rateValid
-                        ? `${fmtNum(selectedSteam.tons)} tons × Rs. ${fmtNum(rate)} = `
-                        : `${fmtNum(selectedSteam.tons)} tons × rate = `)}
+                        ? `${fmtExact(selectedSteam.tons)} tons × Rs. ${fmtExact(rate)} = `
+                        : `${fmtExact(selectedSteam.tons)} tons × rate = `)}
                     <span className="font-extrabold text-gray-900">
-                      {rateValid
-                        ? fmtRs(
-                            Math.round(
-                              (selectedFuel ? selectedFuel.qtyMonds : selectedSteam!.tons) *
-                                rate *
-                                100
-                            ) / 100
-                          )
-                        : "—"}
+                      {rateValid ? fmtRs(liveAmount) : "—"}
                     </span>
                   </div>
+                  {rateError && (
+                    <p className="text-xs font-semibold text-red-700 mt-1">{rateError}</p>
+                  )}
                   <p className="text-xs text-gray-500 mt-1">
                     {selectedFuel
                       ? "Approving credits the vendor's ledger and stocks the fuel in at the factory."
@@ -978,7 +1118,9 @@ export default function ApprovalsPage() {
                   <input
                     id="ap-reject"
                     value={rejectReason}
-                    onChange={(e) => setRejectReason(e.target.value)}
+                    maxLength={1000}
+                    onChange={(e) => { setConfirmReject(false); setRejectReason(e.target.value); }}
+                    onKeyDown={(e) => { if (e.key === "Enter") handleReject(); }}
                     placeholder="e.g. Vehicle number does not match the parchi"
                     className={`${inputCls} w-full`}
                   />
@@ -1001,17 +1143,20 @@ export default function ApprovalsPage() {
                     className="flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-200 disabled:text-gray-400 text-white text-sm font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-600 focus-visible:ring-offset-2"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    Approve
-                    {selectedFuel && rateValid && ` — ${fmtRs(Math.round(selectedFuel.qtyMonds * rate * 100) / 100)}`}
-                    {selectedSteam && rateValid && ` — ${fmtRs(Math.round(selectedSteam.tons * rate * 100) / 100)}`}
+                    {confirmApprove ? "Confirm approve" : "Approve"}
+                    {(selectedFuel || selectedSteam) && rateValid && ` — ${fmtRs(liveAmount)}`}
                     {selectedExpense && ` — ${fmtRs(selectedExpense.amount)}`}
                   </button>
                   <button
                     onClick={handleReject}
-                    className="inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-full bg-red-50 hover:bg-red-100 border border-red-200 text-red-700 text-sm font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500"
+                    className={`inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-full border text-sm font-extrabold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-red-500 ${
+                      confirmReject
+                        ? "bg-red-600 hover:bg-red-700 border-red-600 text-white"
+                        : "bg-red-50 hover:bg-red-100 border-red-200 text-red-700"
+                    }`}
                   >
                     <XCircle className="w-4 h-4" />
-                    Reject
+                    {confirmReject ? "Confirm reject" : "Reject"}
                   </button>
                   <button
                     onClick={closeModal}
@@ -1029,8 +1174,29 @@ export default function ApprovalsPage() {
                 </button>
               )}
             </div>
+        </Modal>
+      )}
+
+      {photoZoom && (
+        <Modal
+          label={photoZoom.alt}
+          onClose={() => setPhotoZoom(null)}
+          backdropClassName="fixed inset-0 z-[80] flex items-center justify-center px-3 py-6 bg-black/80"
+          panelClassName="relative w-full max-w-3xl bg-white rounded-3xl shadow-2xl overflow-hidden max-h-full flex flex-col"
+        >
+          <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+            <p className="text-sm font-bold text-gray-900">{photoZoom.alt}</p>
+            <button
+              onClick={() => setPhotoZoom(null)}
+              aria-label="Close enlarged photo"
+              className="w-11 h-11 rounded-full bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-600 shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
           </div>
-        </div>
+          {/* User-uploaded data URL — plain img on purpose. */}
+          <img src={photoZoom.src} alt={photoZoom.alt} className="w-full max-h-[80vh] object-contain bg-gray-50" />
+        </Modal>
       )}
     </div>
   );

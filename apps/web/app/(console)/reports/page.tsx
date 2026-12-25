@@ -41,6 +41,10 @@ import {
 import {
   EMPTY,
   EXPENSE_CATEGORIES,
+  ORPHAN_SITE_ID,
+  ORPHAN_SITE_LABEL,
+  ORPHAN_VENDOR_ID,
+  ORPHAN_VENDOR_LABEL,
   PRESETS,
   avgRate,
   balanceText,
@@ -62,6 +66,7 @@ import {
   isoOf,
   matrixData,
   paymentData,
+  periodPhrase,
   presetRange,
   rangeLabel,
   rawData,
@@ -524,7 +529,7 @@ const REPORTS: ReportMeta[] = [
     icon: Boxes,
     tint: "bg-amber-50 text-amber-600 border-amber-100",
     question: "Warehouse Stock",
-    desc: "Received, dispatched and balance per factory and fuel item, in Monds.",
+    desc: "Received, stock out (boiler use) and balance per factory and fuel item, in Monds.",
   },
   {
     id: "steam",
@@ -541,6 +546,11 @@ const REPORTS: ReportMeta[] = [
     desc: "The cheque register — every payment out and receipt in, by account.",
   },
 ];
+
+/** Filename-safe slug for active-filter suffixes on CSV downloads. */
+function fileSlug(text: string): string {
+  return text.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+}
 
 interface BuiltReport {
   title: string;
@@ -669,6 +679,11 @@ export default function ReportsPage() {
   const accountName = (id: string): string => accountById.get(id)?.name ?? "Unknown account";
 
   const periodText = rangeLabel(from, to, preset);
+  const periodOpener = periodPhrase(from, to, preset);
+  // Balance "as at" date: range end, capped at today (This Month ends at
+  // month-end but balances are as of today, never a future date).
+  const todayIso = isoOf(new Date());
+  const balanceAsAt = fmtDate(to && to < todayIso ? to : todayIso);
   const pendingTotal = pendingFuel + pendingSteam + pendingExpenses;
 
   const ctx: ReportContext = {
@@ -684,16 +699,18 @@ export default function ReportsPage() {
 
   function buildRaw(): BuiltReport {
     const { vendorWise, outerLabel, outerName, subName, outerCode, scoped, groups, totalLoads, totalQty, totalValue, topGroup, itemTotals, csvRows, partyOptions } = rawData(ctx, rawMode, rawParty);
+    const rawFilter = rawParty === "all" ? null : `${outerLabel}: ${outerName(rawParty)}`;
     return {
-      title: `Raw Items Received — ${vendorWise ? "Vendor-wise" : "Factory-wise"}`,
+      title: `Raw Items Received — ${vendorWise ? "Vendor-wise" : "Factory-wise"}${rawFilter ? ` (${rawFilter})` : ""}`,
       summary:
-        scoped.length === 0
+        (rawFilter ? `Filtered to ${rawFilter}. ` : "") +
+        (scoped.length === 0
           ? EMPTY
-          : `In ${periodText.toLowerCase()}, ${totalLoads} approved load${totalLoads === 1 ? "" : "s"} brought in ${fmtMonds(totalQty)} Monds of fuel worth ${fmtRs(totalValue)} (average ${avgRate(totalQty, totalValue)} per Mond).${
+          : `${periodOpener}, ${totalLoads} approved load${totalLoads === 1 ? "" : "s"} brought in ${fmtMonds(totalQty)} Monds of fuel worth ${fmtRs(totalValue)} (average ${avgRate(totalQty, totalValue)} per Mond).${
               topGroup
-                ? ` ${outerName(topGroup.id)} was the biggest ${vendorWise ? "supplier" : "receiving factory"} at ${fmtRs(topGroup.value)} (${fmtPct(topGroup.value, totalValue)} of the value).`
+                ? ` ${outerName(topGroup.id)} was the biggest ${vendorWise ? "vendor" : "receiving factory"} at ${fmtRs(topGroup.value)} (${fmtPct(topGroup.value, totalValue)} of the value).`
                 : ""
-            }`,
+            }`),
       kpis: [
         { label: "Total quantity", value: `${fmtMonds(totalQty)} Monds` },
         { label: "Total value", value: fmtRs(totalValue) },
@@ -811,7 +828,7 @@ export default function ReportsPage() {
             </TableWrap>
           </div>
         ),
-      csvName: `raw-items-received-${rawMode}-wise.csv`,
+      csvName: `raw-items-received-${rawMode}-wise${rawFilter ? `-${fileSlug(outerName(rawParty))}` : ""}.csv`,
       csvRows,
     };
   }
@@ -824,14 +841,11 @@ export default function ReportsPage() {
     const { rows, totalQty, totalValue, totalPaid, totalOpening, totalBalance, totalLoads, top, csvRows } = vendorData(ctx);
     return {
       title: "Vendor Report",
-      summary:
-        rows.length === 0
-          ? EMPTY
-          : `In ${periodText.toLowerCase()} you bought ${fmtMonds(totalQty)} Monds worth ${fmtRs(totalValue)} across ${totalLoads} approved loads and paid vendors ${fmtRs(totalPaid)}. The total still owed to vendors is ${balanceText(totalBalance, "CR")}${top ? `, with ${top.vendor.name} the largest at ${balanceText(top.balance, "CR")}` : ""}. Click a vendor row to see their loads.`,
+      summary: `${periodOpener}, you bought ${fmtMonds(totalQty)} Monds worth ${fmtRs(totalValue)} across ${totalLoads} approved loads and paid vendors ${fmtRs(totalPaid)}. Total vendor balance as at ${balanceAsAt} is ${balanceText(totalBalance, "CR")}${top ? `, with ${top.vendor.name} the largest at ${balanceText(top.balance, "CR")}` : ""}. Click a vendor row to see their loads.`,
       kpis: [
         { label: "Purchases value", value: fmtRs(totalValue), sub: `${fmtMonds(totalQty)} Monds · ${totalLoads} loads` },
         { label: "Payments to vendors", value: fmtRs(totalPaid) },
-        { label: "Balance owed", value: balanceText(totalBalance, "CR"), sub: "across all vendors" },
+        { label: "Balance owed", value: balanceText(totalBalance, "CR"), sub: `as at ${balanceAsAt} · across all vendors` },
         { label: "Vendors", value: String(rows.length) },
       ],
       body: (
@@ -1008,12 +1022,12 @@ export default function ReportsPage() {
     const { rows, totalFuelQty, totalFuelValue, totalSteamTons, totalSteamValue, totalExpenses, totalReceipts, totalOpening, totalBalance, topSteam, csvRows } = factoryData(ctx);
     return {
       title: "Factory Report",
-      summary: `In ${periodText.toLowerCase()}, factories received ${fmtMonds(totalFuelQty)} Monds of fuel worth ${fmtRs(totalFuelValue)} and were sold ${fmtTons(totalSteamTons)} of steam worth ${fmtRs(totalSteamValue)}. Site expenses came to ${fmtRs(totalExpenses)} and clients paid ${fmtRs(totalReceipts)}, leaving total client balances of ${balanceText(totalBalance, "DB")}.${topSteam && topSteam.steamValue > 0 ? ` ${topSteam.site.name} bought the most steam (${fmtRs(topSteam.steamValue)}).` : ""} Click a factory row for its fuel-by-item detail.`,
+      summary: `${periodOpener}, factories received ${fmtMonds(totalFuelQty)} Monds of fuel worth ${fmtRs(totalFuelValue)} and were sold ${fmtTons(totalSteamTons)} of steam worth ${fmtRs(totalSteamValue)}. Factory expenses came to ${fmtRs(totalExpenses)} and factories paid ${fmtRs(totalReceipts)}, leaving total client balances of ${balanceText(totalBalance, "DB")} as at ${balanceAsAt}.${topSteam && topSteam.steamValue > 0 ? ` ${topSteam.site.name} bought the most steam (${fmtRs(topSteam.steamValue)}).` : ""} Click a factory row for its fuel-by-item detail.`,
       kpis: [
         { label: "Fuel received", value: fmtRs(totalFuelValue), sub: `${fmtMonds(totalFuelQty)} Monds` },
         { label: "Steam sold", value: fmtRs(totalSteamValue), sub: fmtTons(totalSteamTons) },
-        { label: "Site expenses", value: fmtRs(totalExpenses) },
-        { label: "Client balances", value: balanceText(totalBalance, "DB"), sub: "owed by factories" },
+        { label: "Factory expenses", value: fmtRs(totalExpenses) },
+        { label: "Client balances", value: balanceText(totalBalance, "DB"), sub: `as at ${balanceAsAt} · owed by factories` },
       ],
       body: (
         <div className="space-y-4">
@@ -1037,7 +1051,7 @@ export default function ReportsPage() {
                   .filter((r) => r.expenseTotal > 0)
                   .sort((a, b) => b.expenseTotal - a.expenseTotal)
                   .map((r) => ({ label: r.site.name, value: r.expenseTotal, display: fmtRs(r.expenseTotal) }))}
-                hint="approved site expenses in the selected period."
+                hint="approved factory expenses in the selected period."
               />
             </ChartCard>
           </div>
@@ -1221,7 +1235,9 @@ export default function ReportsPage() {
   /* ================================================================== */
 
   function buildMatrix(): BuiltReport {
-    const { cell, activeVendors, rowTotal, colTotal, grand, maxCellValue, pairs, topPair, csvRows } = matrixData(ctx);
+    const { cell, activeVendors, matrixSites, rowTotal, colTotal, grand, maxCellValue, pairs, topPair, csvRows } = matrixData(ctx);
+    const mVendorName = (id: string): string => (id === ORPHAN_VENDOR_ID ? ORPHAN_VENDOR_LABEL : vendorName(id));
+    const mSiteName = (id: string): string => (id === ORPHAN_SITE_ID ? ORPHAN_SITE_LABEL : siteName(id));
     const renderCell = (c: typeof grand, strong = false): ReactNode => {
       if (c.loads === 0) return <span className="text-gray-300">—</span>;
       return (
@@ -1246,15 +1262,15 @@ export default function ReportsPage() {
       summary:
         fuel.length === 0
           ? EMPTY
-          : `In ${periodText.toLowerCase()}, ${activeVendors.length} vendor${activeVendors.length === 1 ? "" : "s"} supplied ${pairs.length} vendor–factory combination${pairs.length === 1 ? "" : "s"}, totalling ${fmtMonds(grand.qty)} Monds worth ${fmtRs(grand.value)}.${topPair ? ` The biggest flow was ${vendorName(topPair.vendorId)} → ${siteName(topPair.siteId)} at ${fmtRs(topPair.value)}.` : ""} Darker cells are bigger values.`,
+          : `${periodOpener}, ${activeVendors.length} vendor${activeVendors.length === 1 ? "" : "s"} supplied ${pairs.length} vendor–factory combination${pairs.length === 1 ? "" : "s"}, totalling ${fmtMonds(grand.qty)} Monds worth ${fmtRs(grand.value)}.${topPair ? ` The biggest flow was ${mVendorName(topPair.vendorId)} → ${mSiteName(topPair.siteId)} at ${fmtRs(topPair.value)}.` : ""} Darker cells are bigger values.`,
       kpis: [
         { label: "Total quantity", value: `${fmtMonds(grand.qty)} Monds` },
         { label: "Total value", value: fmtRs(grand.value) },
-        { label: "Active combinations", value: String(pairs.length), sub: `${activeVendors.length} vendors × ${sites.length} factories` },
+        { label: "Active combinations", value: String(pairs.length), sub: `${activeVendors.length} vendors × ${matrixSites.length} factories` },
         {
           label: "Biggest flow",
           value: topPair ? fmtRs(topPair.value) : "—",
-          sub: topPair ? `${vendorName(topPair.vendorId)} → ${siteName(topPair.siteId)}` : undefined,
+          sub: topPair ? `${mVendorName(topPair.vendorId)} → ${mSiteName(topPair.siteId)}` : undefined,
         },
       ],
       controls: (
@@ -1277,7 +1293,7 @@ export default function ReportsPage() {
             <ChartCard title="Biggest vendor → factory flows (value)">
               <BarChart
                 data={pairs.slice(0, 8).map((p) => ({
-                  label: `${vendorName(p.vendorId)} → ${siteName(p.siteId)}`,
+                  label: `${mVendorName(p.vendorId)} → ${mSiteName(p.siteId)}`,
                   value: p.value,
                   display: fmtRs(p.value),
                 }))}
@@ -1288,7 +1304,7 @@ export default function ReportsPage() {
               <thead>
                 <tr>
                   <Th>Vendor \ Factory</Th>
-                  {sites.map((s) => (
+                  {matrixSites.map((s) => (
                     <Th key={s.id} align="right">{s.name}</Th>
                   ))}
                   <Th align="right">Vendor Total</Th>
@@ -1301,7 +1317,7 @@ export default function ReportsPage() {
                       {v.name}
                       <span className="block text-xs font-medium text-gray-400">Code {v.code}</span>
                     </Td>
-                    {sites.map((s) => {
+                    {matrixSites.map((s) => {
                       const c = cell(v.id, s.id);
                       const alpha = maxCellValue > 0 ? (c.value / maxCellValue) * 0.16 : 0;
                       return (
@@ -1320,7 +1336,7 @@ export default function ReportsPage() {
                 ))}
                 <tr className="bg-gray-100 font-extrabold text-gray-900 border-t-2 border-gray-300">
                   <td className="px-3 py-3">Factory Total</td>
-                  {sites.map((s) => (
+                  {matrixSites.map((s) => (
                     <td key={s.id} className="px-3 py-3 text-right">{renderCell(colTotal(s.id), true)}</td>
                   ))}
                   <td className="px-3 py-3 text-right bg-[#181B20] text-white">
@@ -1337,8 +1353,9 @@ export default function ReportsPage() {
               </tbody>
             </TableWrap>
             <p className="text-xs text-gray-400">
-              Vendors with no approved loads in this period are not listed. Row totals match the Vendor Report;
-              column totals match the Factory Report fuel figures.
+              Vendors with no approved loads in this period are not listed. Loads whose vendor or factory was
+              deleted are grouped under “Unknown (deleted)” so the matrix always foots to the grand total. Row
+              totals match the Vendor Report; column totals match the Factory Report fuel figures.
             </p>
           </div>
         ),
@@ -1506,7 +1523,7 @@ export default function ReportsPage() {
           <thead>
             <tr>
               <Th>Date</Th><Th>Entry</Th><Th>Factory</Th><Th>Category</Th>
-              <Th>Note</Th><Th>Entered By</Th><Th>Via</Th><Th>Paid From</Th>
+              <Th>Note</Th><Th>Entered by</Th><Th>Via</Th><Th>Paid from</Th>
               <Th align="right">Amount</Th>
             </tr>
           </thead>
@@ -1523,7 +1540,7 @@ export default function ReportsPage() {
                 </Td>
                 <Td>{e.note || "—"}</Td>
                 <Td muted>{e.enteredBy}</Td>
-                <Td muted>{e.enteredVia === "app" ? "Field app" : "Admin"}</Td>
+                <Td muted>{e.enteredVia === "app" ? "Field App" : "Office"}</Td>
                 <Td muted>{e.paidFrom === "bank" ? "Bank" : "Cash"}</Td>
                 <Td align="right" bold>{fmtRs(e.amount)}</Td>
               </tr>
@@ -1553,7 +1570,7 @@ export default function ReportsPage() {
             <thead>
               <tr>
                 <Th>Date</Th><Th>Entry</Th><Th>Factory</Th><Th>Note</Th>
-                <Th>Entered By</Th><Th align="right">Amount</Th>
+                <Th>Entered by</Th><Th align="right">Amount</Th>
                 <Th align="right">Running Total</Th>
               </tr>
             </thead>
@@ -1593,12 +1610,22 @@ export default function ReportsPage() {
       </div>
     );
 
+    const expenseViewLabel =
+      expenseView === "overview" ? "Overview" : expenseView === "daily" ? "Daily Totals" : expenseView === "entries" ? "Entries" : "Category Ledger";
+    const expenseFilters: string[] = [];
+    if (expenseView === "entries") {
+      if (expenseCat !== "all") expenseFilters.push(`Category: ${expenseCat}`);
+      if (expenseSite !== "all") expenseFilters.push(`Factory: ${siteName(expenseSite)}`);
+    }
+    if (expenseView === "ledger") expenseFilters.push(`Category: ${ledgerCat}`);
+    const expenseFilterText = expenseFilters.length > 0 ? expenseFilters.join(" · ") : null;
     return {
-      title: "Expense Report",
+      title: `Expense Report — ${expenseViewLabel}${expenseFilterText ? ` (${expenseFilterText})` : ""}`,
       summary:
-        expenses.length === 0
+        (expenseFilterText ? `Filtered to ${expenseFilterText}. ` : "") +
+        (expenses.length === 0
           ? EMPTY
-          : `In ${periodText.toLowerCase()} approved site expenses totalled ${fmtRs(total)} across ${expenses.length} entries${topCat ? `, led by ${topCat.category} at ${fmtRs(topCat.total)} (${fmtPct(topCat.total, total)})` : ""}. That is about ${fmtRs(avgPerDay)} per ${span !== null ? "day in the period" : "active day"}.`,
+          : `${periodOpener}, approved factory expenses totalled ${fmtRs(total)} across ${expenses.length} entries${topCat ? `, led by ${topCat.category} at ${fmtRs(topCat.total)} (${fmtPct(topCat.total, total)})` : ""}. That is about ${fmtRs(avgPerDay)} per ${span !== null ? "day in the period" : "active day"}.`),
       kpis: [
         { label: "Total expenses", value: fmtRs(total) },
         { label: "Entries", value: String(expenses.length) },
@@ -1670,7 +1697,7 @@ export default function ReportsPage() {
         ) : (
           ledgerBody
         ),
-      csvName: `expense-report-${expenseView}.csv`,
+      csvName: `expense-report-${expenseView}${expenseFilterText ? `-${fileSlug(expenseFilterText)}` : ""}.csv`,
       csvRows,
     };
   }
@@ -1686,11 +1713,11 @@ export default function ReportsPage() {
       summary:
         rows.length === 0
           ? EMPTY
-          : `In ${periodText.toLowerCase()} warehouses received ${fmtMonds(totalReceived)} Monds and dispatched ${fmtMonds(totalDispatched)} Monds, leaving a closing balance of ${fmtMonds(totalBalance)} Monds as at ${asAt} across ${stockedRows.length} factory–item stocks.${biggest && biggest.balance > 0 ? ` The largest stock is ${itemName(biggest.itemId)} at ${siteName(biggest.siteId)} (${fmtMonds(biggest.balance)} Monds).` : ""} Click a row to see its movements.`,
+          : `${periodOpener}, warehouses received ${fmtMonds(totalReceived)} Monds and stock out (boiler use) was ${fmtMonds(totalDispatched)} Monds, leaving a closing balance of ${fmtMonds(totalBalance)} Monds as at ${asAt} across ${stockedRows.length} factory stock lines.${biggest && biggest.balance > 0 ? ` The largest stock is ${itemName(biggest.itemId)} at ${siteName(biggest.siteId)} (${fmtMonds(biggest.balance)} Monds).` : ""} Click a row to see its movements.`,
       kpis: [
         { label: "Closing balance", value: `${fmtMonds(totalBalance)} Monds`, sub: `as at ${asAt}` },
         { label: "Received (period)", value: `${fmtMonds(totalReceived)} Monds` },
-        { label: "Dispatched (period)", value: `${fmtMonds(totalDispatched)} Monds` },
+        { label: "Stock out (period)", value: `${fmtMonds(totalDispatched)} Monds` },
         { label: "Stocks held", value: String(stockedRows.length), sub: "factory–item combinations" },
       ],
       body:
@@ -1699,10 +1726,10 @@ export default function ReportsPage() {
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <ChartCard title="Received vs dispatched by factory (Monds)">
+              <ChartCard title="Received vs stock out by factory (Monds)">
                 <GroupedBarChart
                   seriesA="Received"
-                  seriesB="Dispatched"
+                  seriesB="Stock out"
                   rows={siteAgg.map((r) => ({
                     label: r.site.name, a: r.received, b: r.dispatched,
                     displayA: fmtMonds(r.received), displayB: fmtMonds(r.dispatched),
@@ -1727,7 +1754,7 @@ export default function ReportsPage() {
                   <Th>Item</Th>
                   <Th align="right">Opening B/F</Th>
                   <Th align="right">Received</Th>
-                  <Th align="right">Dispatched</Th>
+                  <Th align="right">Stock out</Th>
                   <Th align="right">Balance (Monds)</Th>
                 </tr>
               </thead>
@@ -1786,7 +1813,7 @@ export default function ReportsPage() {
                                       <thead>
                                         <tr>
                                           <Th>Date</Th><Th>Type</Th><Th>Source</Th>
-                                          <Th>Note</Th><Th>Entered By</Th>
+                                          <Th>Note</Th><Th>Entered by</Th>
                                           <Th align="right">Qty (Monds)</Th>
                                         </tr>
                                       </thead>
@@ -1858,8 +1885,8 @@ export default function ReportsPage() {
               </tbody>
             </TableWrap>
             <p className="text-xs text-gray-400">
-              Balance = Opening B/F + received − dispatched. Received is approved fuel loads stocked in;
-              dispatched is consumption and other out-entries. On “All” the balance is the current warehouse stock.
+              Balance = Opening B/F + received − stock out. Received is approved fuel loads stocked in;
+              stock out is boiler use and other out-entries. On “All” the balance is the current warehouse stock.
             </p>
           </div>
         ),
@@ -1879,7 +1906,7 @@ export default function ReportsPage() {
       summary:
         steam.length === 0
           ? EMPTY
-          : `In ${periodText.toLowerCase()} ${fmtTons(totalTons)} of steam was sold for ${fmtRs(totalValue)} across ${steam.length} approved entries (average ${totalTons > 0 ? fmtRs(totalValue / totalTons) : "—"} per ton).${topFactory ? ` ${topFactory.site.name} took the most (${fmtTons(topFactory.tons)}, ${fmtRs(topFactory.value)}).` : ""}${topShift && topShift.tons > 0 ? ` The ${topShift.shift} shift produced the most steam (${fmtPct(topShift.tons, totalTons)} of tons).` : ""}`,
+          : `${periodOpener}, ${fmtTons(totalTons)} of steam was sold for ${fmtRs(totalValue)} across ${steam.length} approved entries (average ${totalTons > 0 ? fmtRs(totalValue / totalTons) : "—"} per ton).${topFactory ? ` ${topFactory.site.name} took the most (${fmtTons(topFactory.tons)}, ${fmtRs(topFactory.value)}).` : ""}${topShift && topShift.tons > 0 ? ` The ${topShift.shift} shift produced the most steam (${fmtPct(topShift.tons, totalTons)} of tons).` : ""}`,
       kpis: [
         { label: "Steam sold", value: fmtTons(totalTons) },
         { label: "Steam value", value: fmtRs(totalValue) },
@@ -2099,12 +2126,19 @@ export default function ReportsPage() {
 
   function buildPayments(): BuiltReport {
     const { kindLabel, filtered, totalIn, totalOut, net, chequeCount, accountRows, kindRows, csvRows } = paymentData(ctx, payKind, payAccount);
+    const payKindLabel =
+      payKind === "vendor_payment" ? "Vendor payments" : payKind === "client_receipt" ? "Client receipts" : payKind === "other" ? "Other in / out" : null;
+    const payFilters: string[] = [];
+    if (payKindLabel) payFilters.push(`Type: ${payKindLabel}`);
+    if (payAccount !== "all") payFilters.push(`Account: ${accountName(payAccount)}`);
+    const payFilterText = payFilters.length > 0 ? payFilters.join(" · ") : null;
     return {
-      title: "Payments & Receipts — Cheque Register",
+      title: `Payments & Receipts — Cheque Register${payFilterText ? ` (${payFilterText})` : ""}`,
       summary:
-        filtered.length === 0
+        (payFilterText ? `Filtered to ${payFilterText}. ` : "") +
+        (filtered.length === 0
           ? "No payments or receipts match these filters in this period."
-          : `In ${periodText.toLowerCase()} ${filtered.length} money movement${filtered.length === 1 ? "" : "s"} were recorded (${chequeCount} by cheque): ${fmtRs(totalIn)} came in and ${fmtRs(totalOut)} went out, a net of ${net >= 0 ? fmtRs(net) + " in" : fmtRs(-net) + " out"}.`,
+          : `${periodOpener}, ${filtered.length} money movement${filtered.length === 1 ? "" : "s"} ${filtered.length === 1 ? "was" : "were"} recorded (${chequeCount} by cheque): ${fmtRs(totalIn)} came in and ${fmtRs(totalOut)} went out, a net of ${net >= 0 ? fmtRs(net) + " in" : fmtRs(-net) + " out"}.`),
       kpis: [
         { label: "Money in", value: fmtRs(totalIn), sub: "receipts" },
         { label: "Money out", value: fmtRs(totalOut), sub: "payments" },
@@ -2166,7 +2200,7 @@ export default function ReportsPage() {
                 <tr>
                   <Th>Date</Th>
                   <Th>Voucher</Th>
-                  <Th>Party</Th>
+                  <Th>Vendor / Client</Th>
                   <Th>Type</Th>
                   <Th>Cheque No</Th>
                   <Th>Account</Th>
@@ -2223,7 +2257,7 @@ export default function ReportsPage() {
             </p>
           </div>
         ),
-      csvName: "payments-receipts-register.csv",
+      csvName: `payments-receipts-register${payFilterText ? `-${fileSlug(payFilterText)}` : ""}.csv`,
       csvRows,
     };
   }
@@ -2281,7 +2315,8 @@ export default function ReportsPage() {
         <div className="flex flex-col xl:flex-row xl:items-center gap-4">
           <PillToggle
             ariaLabel="Period preset"
-            value={preset === "custom" ? "all" : preset}
+            // "custom" matches no preset option, so no pill is highlighted.
+            value={preset as Exclude<PresetKey, "custom">}
             onChange={(p) => applyPreset(p)}
             options={PRESETS}
           />
@@ -2293,7 +2328,10 @@ export default function ReportsPage() {
                 value={from}
                 max={to || undefined}
                 onChange={(e) => {
-                  setFrom(e.target.value);
+                  const v = e.target.value;
+                  setFrom(v);
+                  // Never allow an inverted range: pull the other bound along.
+                  if (v && to && v > to) setTo(v);
                   setPreset("custom");
                 }}
                 className="min-h-[44px] px-3 rounded-xl border border-gray-200 bg-white text-sm font-medium text-gray-800 focus:outline-none focus:border-[#FF6600]"
@@ -2306,7 +2344,9 @@ export default function ReportsPage() {
                 value={to}
                 min={from || undefined}
                 onChange={(e) => {
-                  setTo(e.target.value);
+                  const v = e.target.value;
+                  setTo(v);
+                  if (v && from && v < from) setFrom(v);
                   setPreset("custom");
                 }}
                 className="min-h-[44px] px-3 rounded-xl border border-gray-200 bg-white text-sm font-medium text-gray-800 focus:outline-none focus:border-[#FF6600]"

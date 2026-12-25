@@ -92,10 +92,29 @@ body {
 
 /* Print: reports (and any page) print as clean black-on-white content —
    no sidebar, no top bar, no buttons. Elements marked .no-print and the
-   report toolbars/filters stay off the paper. */
+   report toolbars/filters stay off the paper.
+
+   Every printable surface in this app is a wide register (ledgers,
+   expenses, steam, warehouse, payroll, reports — tables carry
+   min-w-[760px..1100px] on screen), so the page is A4 landscape
+   globally rather than per-page named pages: named-page support is
+   still uneven across browsers, and portrait is what clipped the
+   Credit/Balance columns off the right edge. */
+@page {
+  size: A4 landscape;
+  margin: 12mm;
+}
+
 @media print {
+  /* Chrome: console sidebar/top bar, field-app bottom nav, and any
+     control that was not explicitly marked .no-print. Fixed overlays
+     (modals, drawers) repeat on every printed page, so they never
+     print either. */
   aside,
   header,
+  nav,
+  button,
+  .fixed,
   .no-print {
     display: none !important;
   }
@@ -107,12 +126,22 @@ body {
   }
   .app-shell,
   .app-shell > div,
-  .app-shell main {
+  .app-shell main,
+  main {
     height: auto !important;
     max-height: none !important;
     overflow: visible !important;
     display: block !important;
     background: #ffffff !important;
+  }
+  /* Drop the screen page gutter/measure so tables use the full
+     printable width; kill the field app's bottom-nav clearance. */
+  .app-shell main > div {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  main {
+    padding-bottom: 0 !important;
   }
   .print-area {
     box-shadow: none !important;
@@ -120,10 +149,56 @@ body {
     background: #ffffff !important;
     color: #000000 !important;
   }
+  /* Unclamp the inner table scrollers (overflow-x-auto +
+     max-h-[640px..680px] on screen): without this, printed registers
+     truncate at the scroll box and right-hand columns fall off. */
+  .print-area,
+  .print-area * {
+    overflow: visible !important;
+    max-height: none !important;
+  }
+  /* Truncated cell text wraps on paper instead of spilling. */
+  .print-area .truncate {
+    white-space: normal !important;
+    text-overflow: clip !important;
+  }
   .print-area table {
+    min-width: 0 !important;
+    width: 100% !important;
+    font-size: 11px !important;
     page-break-inside: auto;
+    break-inside: auto;
+  }
+  /* Tighter cells so wide registers fit the landscape measure. */
+  .print-area th,
+  .print-area td {
+    padding: 4px 6px !important;
+    overflow-wrap: break-word;
+  }
+  /* Repeat the header row on every page; totals footer prints once
+     at the end, not repeated. Sticky screen headers go static so
+     they do not overlay the first rows. */
+  .print-area thead {
+    display: table-header-group;
+  }
+  .print-area tfoot {
+    display: table-row-group;
+  }
+  .print-area thead,
+  .print-area th {
+    position: static !important;
   }
   .print-area tr {
     page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  /* Header-row tints and status badges/pills keep their colour even
+     when the browser's "background graphics" option is off. */
+  .print-area thead,
+  .print-area th,
+  .print-area tfoot,
+  .print-area span {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 }

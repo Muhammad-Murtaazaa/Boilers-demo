@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { Panel, Button } from "@stoker/ui";
 import { Flame, Pencil, Plus, Search, X } from "lucide-react";
 import { DemoStore, type Boiler } from "../../demo-store";
+import Modal from "../_components/Modal";
 
 // Boiler fleet by factory site (client model). Boilers burn the fuel items
 // stocked in that site's warehouse and raise the steam sold to the client.
@@ -39,6 +40,7 @@ function BoilersPageInner() {
   const [search, setSearch] = useState("");
   const [siteFilter, setSiteFilter] = useState<string>("All");
   const [notice, setNotice] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Boiler | null>(null);
   const [form, setForm] = useState<BoilerForm>({
@@ -82,6 +84,7 @@ function BoilersPageInner() {
   };
 
   const openAdd = () => {
+    setFormError(null);
     setEditing(null);
     setForm({
       siteId: siteFilter !== "All" ? siteFilter : sites[0]?.id ?? "",
@@ -100,15 +103,21 @@ function BoilersPageInner() {
   const searchParams = useSearchParams();
   const autoOpened = useRef(false);
   useEffect(() => {
-    if (!autoOpened.current && searchParams.get("add") === "1") {
-      autoOpened.current = true;
-      openAdd();
-      window.history.replaceState(null, "", window.location.pathname);
-    }
+    if (autoOpened.current) return;
+    const add = searchParams.get("add") === "1";
+    const searchParam = searchParams.get("search");
+    if (!add && !searchParam) return;
+    autoOpened.current = true;
+    // GlobalSearch deep-links /boilers?search=<code>; dashboard links
+    // /boilers?add=1. Apply, then clean params so refresh doesn't redo it.
+    if (searchParam) setSearch(searchParam);
+    if (add) openAdd();
+    window.history.replaceState(null, "", window.location.pathname);
     // openAdd is re-created each render; the ref guard makes this one-shot.
   }, [searchParams]);
 
   const openEdit = (b: Boiler) => {
+    setFormError(null);
     setEditing(b);
     setForm({
       siteId: b.siteId,
@@ -133,10 +142,14 @@ function BoilersPageInner() {
   const save = () => {
     const capacity = Number(form.capacityTph);
     const year = Number(form.installedYear);
-    if (!form.siteId || !form.code.trim() || !form.model.trim() || !(capacity > 0) || !(year > 1950)) {
-      setNotice("Site, code, model, capacity (TPH) and installed year are required.");
-      return;
-    }
+    const thisYear = new Date().getFullYear();
+    if (!form.siteId) return setFormError("Choose the factory this boiler is installed at.");
+    if (!form.code.trim()) return setFormError("Enter the boiler code (e.g. SB-09).");
+    if (!form.model.trim()) return setFormError("Enter the model.");
+    if (!Number.isFinite(capacity) || capacity <= 0)
+      return setFormError("Enter the capacity in tons per hour (more than zero).");
+    if (!Number.isInteger(year) || year <= 1950 || year > thisYear + 1)
+      return setFormError(`Installed year must be between 1951 and ${thisYear + 1}.`);
     const payload = {
       siteId: form.siteId,
       code: form.code.trim(),
@@ -150,13 +163,19 @@ function BoilersPageInner() {
       ? DemoStore.updateBoiler(editing.id, payload)
       : DemoStore.addBoiler(payload);
     if (!result) {
-      setNotice(
+      setFormError(
         `Could not save — a boiler with code "${form.code.trim()}" may already exist. Use a different code.`
       );
       return;
     }
-    setNotice(null);
+    setFormError(null);
     setFormOpen(false);
+    const siteName = DemoStore.siteById(payload.siteId)?.name ?? "site";
+    setNotice(
+      editing
+        ? `Boiler ${payload.code} at ${siteName} updated.`
+        : `Boiler ${payload.code} added at ${siteName}.`
+    );
   };
 
   return (
@@ -167,8 +186,8 @@ function BoilersPageInner() {
             Boilers
           </h1>
           <p className="text-sm text-[var(--ink-3)] mt-1">
-            The fleet by factory site — each boiler burns its site warehouse fuel and raises the
-            steam sold to the client.
+            Boilers at each factory — fuel from that factory&apos;s warehouse, steam sold to that
+            factory.
           </p>
         </div>
         <Button variant="primary" onClick={openAdd} className="flex items-center gap-2 min-h-[44px]">
@@ -199,7 +218,7 @@ function BoilersPageInner() {
       </div>
 
       {notice && (
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
+        <div role="status" className="flex items-start justify-between gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm font-semibold text-emerald-800">
           <span>{notice}</span>
           <button onClick={() => setNotice(null)} aria-label="Dismiss" className="shrink-0">
             <X className="w-4 h-4" />
@@ -214,6 +233,7 @@ function BoilersPageInner() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search code, model, site, fuel…"
+            aria-label="Search boilers by code, model, site or fuel"
             className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-[#FF6600]/40"
           />
         </div>
@@ -223,7 +243,7 @@ function BoilersPageInner() {
           className="min-h-[44px] px-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold"
           aria-label="Filter by site"
         >
-          <option value="All">All sites</option>
+          <option value="All">All factories</option>
           {sites.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
@@ -248,12 +268,12 @@ function BoilersPageInner() {
                 description={`${site.city} · Foreman ${site.foremanName || "—"} · ${siteBoilers.length} boiler${siteBoilers.length === 1 ? "" : "s"}`}
               >
                 <div className="overflow-x-auto">
-                  <table className="w-full text-sm border-collapse">
+                  <table className="w-full min-w-[640px] text-sm border-collapse">
                     <thead>
                       <tr className="border-b border-gray-200 text-left text-[11px] uppercase tracking-wider text-gray-400">
                         <th className="py-2 pr-3 font-bold">Code / Model</th>
                         <th className="py-2 pr-3 font-bold">Status</th>
-                        <th className="py-2 pr-3 font-bold text-right">Capacity</th>
+                        <th className="py-2 pr-3 font-bold text-right">Capacity (tons per hour)</th>
                         <th className="py-2 pr-3 font-bold">Fuel Items</th>
                         <th className="py-2 pr-3 font-bold text-right">Installed</th>
                         <th className="py-2 font-bold text-right">Actions</th>
@@ -272,7 +292,7 @@ function BoilersPageInner() {
                             </span>
                           </td>
                           <td className="py-2.5 pr-3 text-right font-bold tabular-nums">
-                            {b.capacityTph.toLocaleString("en-PK")} TPH
+                            {b.capacityTph.toLocaleString("en-PK")} tons/hour
                           </td>
                           <td className="py-2.5 pr-3">
                             <div className="flex flex-wrap gap-1.5">
@@ -308,8 +328,12 @@ function BoilersPageInner() {
       )}
 
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-lg bg-white rounded-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <Modal
+          label={editing ? `Edit boiler ${editing.code}` : "Add boiler"}
+          onClose={() => setFormOpen(false)}
+          onSubmit={save}
+          panelClassName="w-full max-w-lg bg-white rounded-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+        >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-extrabold text-gray-900 font-[family-name:var(--font-display)]">
                 {editing ? `Edit Boiler — ${editing.code}` : "Add Boiler"}
@@ -318,9 +342,14 @@ function BoilersPageInner() {
                 <X className="w-5 h-5" />
               </button>
             </div>
+            {formError && (
+              <div role="alert" className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+                {formError}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
-                <label className={labelCls} htmlFor="boiler-site">Site</label>
+                <label className={labelCls} htmlFor="boiler-site">Factory</label>
                 <select id="boiler-site" className={inputCls} value={form.siteId}
                   onChange={(e) => setForm({ ...form, siteId: e.target.value })}>
                   {sites.map((s) => (
@@ -339,7 +368,7 @@ function BoilersPageInner() {
                   onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="e.g. Stoker Chain Grate" />
               </div>
               <div>
-                <label className={labelCls} htmlFor="boiler-capacity">Capacity (TPH)</label>
+                <label className={labelCls} htmlFor="boiler-capacity">Capacity (tons per hour)</label>
                 <input id="boiler-capacity" className={inputCls} type="number" min="0" step="0.5" inputMode="decimal"
                   value={form.capacityTph}
                   onChange={(e) => setForm({ ...form, capacityTph: e.target.value })} placeholder="10" />
@@ -393,8 +422,7 @@ function BoilersPageInner() {
                 {editing ? "Save Changes" : "Add Boiler"}
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

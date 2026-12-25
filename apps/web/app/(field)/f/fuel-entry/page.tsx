@@ -2,16 +2,22 @@
 
 import { useState } from "react";
 import { Fuel, Send, Truck } from "lucide-react";
-import { DemoStore } from "../../../demo-store";
+import { DemoStore, photoEntryBlockReason } from "../../../demo-store";
 import {
   Banner,
   EmptyState,
+  EntryPhoto,
+  MAX_DRIVER_LEN,
+  MAX_QTY_MONDS,
+  MAX_VEHICLE_LEN,
   PageHeader,
   PhotoAttach,
+  ShowMoreButton,
   SiteBar,
   StatusChip,
   byDateDesc,
   cardCls,
+  entryDateError,
   fmtDate,
   fmtQty,
   fmtRs,
@@ -21,7 +27,15 @@ import {
   primaryBtnCls,
   todayPKT,
   useFieldContext,
+  useSubmitGuard,
 } from "../_components/field-kit";
+
+const LIST_PAGE = 20;
+
+/** Vehicle numbers compared without spaces/hyphens/case: "LEA-19 4471" = "lea194471". */
+function normalizeVehicle(v: string): string {
+  return v.replace(/[\s-]/g, "").toUpperCase();
+}
 
 export default function FieldFuelEntryPage() {
   const ctx = useFieldContext();
@@ -36,29 +50,81 @@ export default function FieldFuelEntryPage() {
   const [driverName, setDriverName] = useState("");
   const [date, setDate] = useState(todayPKT());
   const [receiptPhoto, setReceiptPhoto] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [dupWarning, setDupWarning] = useState<{ msg: string; sig: string } | null>(null);
+  const [visibleCount, setVisibleCount] = useState(LIST_PAGE);
+  const guard = useSubmitGuard();
 
   const myEntries = DemoStore.getFuelEntries()
     .filter((e) => isMine(ctx, e))
     .sort(byDateDesc);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const attemptSubmit = (force: boolean) => {
+    if (receiptPhoto) {
+      const blockReason = photoEntryBlockReason();
+      if (blockReason) {
+        setError(blockReason);
+        return;
+      }
+    }
+    if (photoBusy) {
+      setError("Photo tayyar ho rahi hai — ek second ruk kar phir bhejein.");
+      return;
+    }
+    if (!guard.begin()) return; // double-tap: first submit already writing
     setError(null);
     setSuccess(null);
 
     if (!ctx.site) {
+      guard.end();
       setError("No site is selected, so this load cannot be saved.");
       return;
     }
     const qty = Number(qtyMonds);
-    if (!vehicleNo.trim()) return setError("Vehicle number likhein (e.g. 2753).");
-    if (!vendorId) return setError("Vendor select karein — load kis se aaya?");
-    if (!fuelItemId) return setError("Fuel item select karein.");
-    if (!Number.isFinite(qty) || qty <= 0)
-      return setError("Quantity Monds mein sahi likhein (0 se zyada).");
-    if (!date) return setError("Date select karein.");
+    const fail = (msg: string) => {
+      guard.end();
+      setError(msg);
+    };
+    if (!vehicleNo.trim()) return fail("Vehicle number likhein (e.g. 2753).");
+    if (vehicleNo.trim().length > MAX_VEHICLE_LEN)
+      return fail(`Vehicle number bohat lamba hai (max ${MAX_VEHICLE_LEN} characters).`);
+    if (driverName.trim().length > MAX_DRIVER_LEN)
+      return fail(`Driver name bohat lamba hai (max ${MAX_DRIVER_LEN} characters).`);
+    if (!vendorId) return fail("Vendor select karein — load kis se aaya?");
+    if (!fuelItemId) return fail("Fuel item select karein.");
+    if (!Number.isFinite(qty) || qty < 0.01)
+      return fail("Quantity Monds mein sahi likhein (kam se kam 0.01 Monds).");
+    if (qty > MAX_QTY_MONDS)
+      return fail(
+        `Quantity ${fmtQty(MAX_QTY_MONDS)} Monds se zyada nahi ho sakti — ek vehicle load itna nahi hota. Quantity check karein, ya office se baat karein.`
+      );
+    const dateError = entryDateError(date);
+    if (dateError) return fail(dateError);
+
+    // Duplicate warning: same vehicle + date + vendor already entered at
+    // this site (and not rejected). Warn once; the foreman can override
+    // for a genuine second load by the same vehicle.
+    if (!force) {
+      const dup = DemoStore.getFuelEntries().find(
+        (e) =>
+          e.siteId === ctx.site?.id &&
+          e.date === date &&
+          e.vendorId === vendorId &&
+          e.status !== "rejected" &&
+          normalizeVehicle(e.vehicleNo) === normalizeVehicle(vehicleNo)
+      );
+      if (dup) {
+        guard.end();
+        setDupWarning({
+          sig: `${normalizeVehicle(vehicleNo)}|${date}|${vendorId}`,
+          msg: `Dhyan dein: vehicle #${dup.vehicleNo} ki isi vendor se ${fmtDate(dup.date)} ko pehle hi entry ${dup.entryNo} (${fmtQty(dup.qtyMonds, 2)} Monds, ${dup.status}) mojood hai. Agar ye doosra load hai to "Phir bhi bhejein" dabayein, warna Cancel kar ke check karein — duplicate entry se vendor ka hisaab double ho jayega.`,
+        });
+        return;
+      }
+    }
+    setDupWarning(null);
 
     // NOTE: no rate anywhere in the field app — the office adds the rate
     // per Mond when approving.
@@ -76,18 +142,25 @@ export default function FieldFuelEntryPage() {
     });
 
     if (!created) {
+      guard.end(500);
       setError("Entry save nahi hui. Details check kar ke dobara try karein.");
       return;
     }
 
     setSuccess(
-      `Load ${created.entryNo} bhej diya gaya — office approval ke liye pending hai.`
+      `Load ${created.entryNo} is phone par save ho gaya hai. Internet milte hi office pohanch jayega, phir approval pending hoga.`
     );
     setVehicleNo("");
     setQtyMonds("");
     setDriverName("");
-    setReceiptPhoto(null);
+    setReceiptPhoto(null); // photo must never ride along to the next entry
     setDate(todayPKT());
+    guard.end(1000); // swallow the second tap of a double-tap
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    attemptSubmit(false);
   };
 
   return (
@@ -100,6 +173,35 @@ export default function FieldFuelEntryPage() {
 
       {success && <Banner kind="success">{success}</Banner>}
       {error && <Banner kind="error">{error}</Banner>}
+      {dupWarning && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-3">
+          <p className="text-sm font-bold text-amber-900">{dupWarning.msg}</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={guard.submitting || photoBusy}
+              onClick={() =>
+                // Override only applies to the exact entry that was
+                // warned about; changed fields get a fresh duplicate check.
+                attemptSubmit(
+                  dupWarning.sig ===
+                    `${normalizeVehicle(vehicleNo)}|${date}|${vendorId}`
+                )
+              }
+              className="min-h-[52px] bg-amber-600 active:bg-amber-800 disabled:opacity-50 text-white font-extrabold rounded-xl text-sm"
+            >
+              Phir bhi bhejein
+            </button>
+            <button
+              type="button"
+              onClick={() => setDupWarning(null)}
+              className="min-h-[52px] bg-white border border-gray-300 text-gray-700 font-extrabold rounded-xl text-sm"
+            >
+              Cancel — pehle check kar lein
+            </button>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className={`${cardCls} space-y-4`}>
         <div className="flex items-center gap-2 text-sm font-extrabold text-gray-900">
@@ -116,6 +218,7 @@ export default function FieldFuelEntryPage() {
             inputMode="text"
             autoComplete="off"
             placeholder="e.g. 2753 / LEA-19-4471"
+            maxLength={MAX_VEHICLE_LEN}
             value={vehicleNo}
             onChange={(e) => setVehicleNo(e.target.value)}
             className={`${inputCls} text-lg tracking-wide`}
@@ -176,6 +279,7 @@ export default function FieldFuelEntryPage() {
               type="number"
               inputMode="decimal"
               min="0"
+              max={MAX_QTY_MONDS}
               step="any"
               placeholder="e.g. 180"
               value={qtyMonds}
@@ -190,6 +294,7 @@ export default function FieldFuelEntryPage() {
             <input
               id="fuel-date"
               type="date"
+              max={todayPKT()}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className={inputCls}
@@ -206,6 +311,7 @@ export default function FieldFuelEntryPage() {
             type="text"
             autoComplete="off"
             placeholder="Driver ka naam"
+            maxLength={MAX_DRIVER_LEN}
             value={driverName}
             onChange={(e) => setDriverName(e.target.value)}
             className={inputCls}
@@ -215,11 +321,30 @@ export default function FieldFuelEntryPage() {
         <PhotoAttach
           label="Receipt / parchi photo"
           value={receiptPhoto}
-          onChange={setReceiptPhoto}
+          onChange={(next) => {
+            if (next) {
+              const blockReason = photoEntryBlockReason();
+              if (blockReason) {
+                setError(blockReason);
+                return;
+              }
+            }
+            setReceiptPhoto(next);
+          }}
+          onBusyChange={setPhotoBusy}
         />
 
-        <button type="submit" disabled={!ctx.site} className={primaryBtnCls}>
-          <Send className="w-5 h-5" /> Send for approval
+        <button
+          type="submit"
+          disabled={!ctx.site || guard.submitting || photoBusy}
+          className={primaryBtnCls}
+        >
+          <Send className="w-5 h-5" />{" "}
+          {photoBusy
+            ? "Photo tayyar ho rahi hai…"
+            : guard.submitting
+              ? "Bhej rahe hain…"
+              : "Approval ke liye bhejein"}
         </button>
         <p className="text-xs text-gray-400 text-center">
           Rate yahan nahi lagta — office tally kar ke rate add karega, phir stock
@@ -237,7 +362,7 @@ export default function FieldFuelEntryPage() {
           <EmptyState>Abhi koi fuel entry nahi. Pehla load upar se add karein.</EmptyState>
         ) : (
           <ul className="divide-y divide-gray-100">
-            {myEntries.map((entry) => (
+            {myEntries.slice(0, visibleCount).map((entry) => (
               <li key={entry.id} className="py-3.5 space-y-1.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -276,16 +401,17 @@ export default function FieldFuelEntryPage() {
                 )}
 
                 {entry.receiptPhoto && (
-                  <img
-                    src={entry.receiptPhoto}
-                    alt={`Receipt for ${entry.entryNo}`}
-                    className="w-full max-h-40 object-cover rounded-2xl border border-gray-200"
-                  />
+                  <EntryPhoto src={entry.receiptPhoto} alt={`Receipt for ${entry.entryNo}`} />
                 )}
               </li>
             ))}
           </ul>
         )}
+        <ShowMoreButton
+          shown={Math.min(visibleCount, myEntries.length)}
+          total={myEntries.length}
+          onMore={() => setVisibleCount((c) => c + LIST_PAGE)}
+        />
       </section>
     </div>
   );

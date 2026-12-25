@@ -22,6 +22,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { DemoStore } from "../../demo-store";
+import { canAccessPage, canSeeMoneyDetails } from "../_components/role-access";
 
 // ---- formatting helpers (duplicated per module by design) ----
 const fmtRs = (n: number) =>
@@ -55,15 +56,22 @@ function StatusPill({ status }: { status: "pending" | "approved" | "rejected" })
   );
 }
 
+// `page` is the console page the action belongs to; actions are hidden
+// when the active role may not open that page (role-access matrix).
+// The three "add" actions deep-link with ?add=1 (same contract as
+// /boilers?add=1): the target page must auto-open its add form on load
+// and strip the param so a refresh does not reopen it.
 const QUICK_ACTIONS = [
-  { href: "/approvals", label: "Approve entries", desc: "Add rates to pending fuel, steam & expenses", icon: ClipboardCheck, classes: "bg-amber-50 text-amber-600 border-amber-200" },
-  { href: "/deliveries", label: "Add fuel entry", desc: "Record a vehicle load from the office", icon: Plus, classes: "bg-orange-50 text-[#FF6600] border-orange-200" },
-  { href: "/ledgers", label: "Record payment / receipt", desc: "Cheque to a vendor, receipt from a client", icon: BookOpen, classes: "bg-emerald-50 text-emerald-600 border-emerald-200" },
-  { href: "/expenses", label: "Add expense", desc: "Diesel, food, purchase and other site costs", icon: Receipt, classes: "bg-sky-50 text-sky-600 border-sky-200" },
-  { href: "/steam", label: "Steam log", desc: "Steam by factory and shift", icon: Gauge, classes: "bg-violet-50 text-violet-600 border-violet-200" },
-  { href: "/warehouse", label: "Warehouse stock", desc: "Fuel on hand at each factory", icon: Warehouse, classes: "bg-teal-50 text-teal-600 border-teal-200" },
-  { href: "/reports", label: "Reports", desc: "Raw items, vendor, factory & expense reports", icon: BarChart3, classes: "bg-rose-50 text-rose-600 border-rose-200" },
-  { href: "/f/home", label: "Field App", desc: "See what the foreman sees on his phone", icon: Smartphone, classes: "bg-gray-100 text-gray-600 border-gray-200" },
+  { href: "/approvals", page: "/approvals", label: "Approve entries", desc: "Add rates to pending fuel, steam & expenses", icon: ClipboardCheck, classes: "bg-amber-50 text-amber-600 border-amber-200" },
+  { href: "/deliveries?add=1", page: "/deliveries", label: "Add fuel entry", desc: "Record a vehicle load from the office", icon: Plus, classes: "bg-orange-50 text-[#FF6600] border-orange-200" },
+  { href: "/ledgers?add=1", page: "/ledgers", label: "Record payment / receipt", desc: "Cheque to a vendor, receipt from a client", icon: BookOpen, classes: "bg-emerald-50 text-emerald-600 border-emerald-200" },
+  { href: "/expenses?add=1", page: "/expenses", label: "Add expense", desc: "Diesel, food, purchase and other site costs", icon: Receipt, classes: "bg-sky-50 text-sky-600 border-sky-200" },
+  { href: "/steam", page: "/steam", label: "Steam log", desc: "Steam by factory and shift", icon: Gauge, classes: "bg-violet-50 text-violet-600 border-violet-200" },
+  { href: "/warehouse", page: "/warehouse", label: "Warehouse stock", desc: "Fuel on hand at each factory", icon: Warehouse, classes: "bg-teal-50 text-teal-600 border-teal-200" },
+  { href: "/reports", page: "/reports", label: "Reports", desc: "Raw items, vendor, factory & expense reports", icon: BarChart3, classes: "bg-rose-50 text-rose-600 border-rose-200" },
+  // Field App is outside the console matrix: every role may open it
+  // (foreman works there; office roles preview it), so page = dashboard.
+  { href: "/f/home", page: "/dashboard", label: "Field App", desc: "See what the foreman sees on his phone", icon: Smartphone, classes: "bg-gray-100 text-gray-600 border-gray-200" },
 ];
 
 export default function DashboardPage() {
@@ -139,6 +147,22 @@ export default function DashboardPage() {
 
     const vendorBalances = vendors.map((v) => DemoStore.vendorBalance(v.id));
     const clientBalances = sites.map((s) => DemoStore.clientBalance(s.id));
+    // Gross owed vs advances, never netted (D-18): a negative vendor
+    // balance is an advance we paid, a negative client balance is an
+    // advance the client paid us — neither reduces what others are owed.
+    const gross = (balances: number[]) => ({
+      owed: balances.filter((n) => n > 0).reduce((s, n) => s + n, 0),
+      owedCount: balances.filter((n) => n > 0).length,
+      advance: balances.filter((n) => n < 0).reduce((s, n) => s - n, 0),
+      advanceCount: balances.filter((n) => n < 0).length,
+    });
+    const vendorGross = gross(vendorBalances);
+    const clientGross = gross(clientBalances);
+
+    const activeUser = DemoStore.getActiveUser();
+    const mySiteId = activeUser?.siteId ?? null;
+    const atMySite = <T extends { siteId: string }>(rows: T[]) =>
+      mySiteId ? rows.filter((r) => r.siteId === mySiteId) : [];
 
     const accountBalances = accounts.map((a) => ({
       account: a,
@@ -146,14 +170,24 @@ export default function DashboardPage() {
     }));
 
     const warehouse = DemoStore.warehouseSummary();
-    const warehouseTotal = warehouse.reduce((sum, w) => sum + w.balance, 0);
+    // Stock on hand is the sum of positive lines only; negative lines
+    // (dispatched more than received) are shown separately as a shortfall
+    // instead of silently netting against other factories' stock (D-18).
+    const warehouseTotal = warehouse
+      .filter((w) => w.balance > 0)
+      .reduce((sum, w) => sum + w.balance, 0);
+    const warehouseShort = warehouse
+      .filter((w) => w.balance < 0)
+      .reduce((sum, w) => sum - w.balance, 0);
     const warehouseBySite = sites
-      .map((s) => ({
-        site: s,
-        balance: warehouse
-          .filter((w) => w.siteId === s.id)
-          .reduce((sum, w) => sum + w.balance, 0),
-      }))
+      .map((s) => {
+        const lines = warehouse.filter((w) => w.siteId === s.id);
+        return {
+          site: s,
+          balance: lines.filter((w) => w.balance > 0).reduce((sum, w) => sum + w.balance, 0),
+          short: lines.filter((w) => w.balance < 0).reduce((sum, w) => sum - w.balance, 0),
+        };
+      })
       .sort((a, b) => b.balance - a.balance);
 
     const recentFuel = [...fuelEntries]
@@ -175,13 +209,23 @@ export default function DashboardPage() {
       fuelLoads: fuelThisMonth.length,
       steamTons: steamThisMonth.reduce((s, e) => s + e.tons, 0),
       steamValue: steamThisMonth.reduce((s, e) => s + (e.amount ?? 0), 0),
-      vendorPayable: vendorBalances.reduce((s, n) => s + n, 0),
-      vendorsOwed: vendorBalances.filter((n) => n > 0).length,
-      clientReceivable: clientBalances.reduce((s, n) => s + n, 0),
-      clientsOwing: clientBalances.filter((n) => n > 0).length,
+      vendorPayable: vendorGross.owed,
+      vendorsOwed: vendorGross.owedCount,
+      vendorAdvance: vendorGross.advance,
+      vendorAdvanceCount: vendorGross.advanceCount,
+      clientReceivable: clientGross.owed,
+      clientsOwing: clientGross.owedCount,
+      clientAdvance: clientGross.advance,
+      clientAdvanceCount: clientGross.advanceCount,
       accountBalances,
       warehouseTotal,
+      warehouseShort,
       warehouseBySite,
+      role: activeUser?.role ?? null,
+      mySiteName: mySiteId ? (siteName.get(mySiteId) ?? null) : null,
+      myPendingFuel: atMySite(pendingFuel).length,
+      myPendingSteam: atMySite(pendingSteam).length,
+      myPendingExpenses: atMySite(pendingExpenses).length,
       expensesTotal: expensesThisMonth.reduce((s, e) => s + e.amount, 0),
       expensesCount: expensesThisMonth.length,
       recentFuel,
@@ -207,7 +251,10 @@ export default function DashboardPage() {
     (a) => a.account.id !== bank?.account.id && a.account.id !== cash?.account.id
   );
 
-  const kpis = [
+  const role = data.role;
+  const isForeman = role === "Foreman";
+  const canApprove = canAccessPage(role, "/approvals");
+  const kpisAll = [
     {
       label: "Pending approvals",
       value: String(data.pendingTotal),
@@ -244,16 +291,24 @@ export default function DashboardPage() {
     {
       label: "Vendor payable",
       value: fmtRs(data.vendorPayable),
-      sub: `Owed to ${data.vendorsOwed} vendor${data.vendorsOwed === 1 ? "" : "s"}`,
+      sub:
+        `Owed to ${data.vendorsOwed} vendor${data.vendorsOwed === 1 ? "" : "s"}` +
+        (data.vendorAdvance > 0
+          ? ` · ${fmtRs(data.vendorAdvance)} advance with ${data.vendorAdvanceCount} vendor${data.vendorAdvanceCount === 1 ? "" : "s"}`
+          : ""),
       icon: Store,
       classes: "bg-rose-50 text-rose-600 border-rose-200",
       href: "/ledgers",
       highlight: false,
     },
     {
-      label: "Client receivable",
+      label: "Factory receivable (steam)",
       value: fmtRs(data.clientReceivable),
-      sub: `Owed by ${data.clientsOwing} factor${data.clientsOwing === 1 ? "y" : "ies"}`,
+      sub:
+        `Owed by ${data.clientsOwing} factor${data.clientsOwing === 1 ? "y" : "ies"}` +
+        (data.clientAdvance > 0
+          ? ` · ${fmtRs(data.clientAdvance)} advance from ${data.clientAdvanceCount} factor${data.clientAdvanceCount === 1 ? "y" : "ies"}`
+          : ""),
       icon: Building2,
       classes: "bg-emerald-50 text-emerald-600 border-emerald-200",
       href: "/ledgers",
@@ -283,7 +338,11 @@ export default function DashboardPage() {
     {
       label: "Warehouse stock",
       value: `${fmtNum(data.warehouseTotal, 1)} Monds`,
-      sub: `Across ${data.warehouseBySite.filter((w) => w.balance > 0).length} factories`,
+      sub:
+        `Across ${data.warehouseBySite.filter((w) => w.balance > 0).length} factories` +
+        (data.warehouseShort > 0
+          ? ` · ${fmtNum(data.warehouseShort, 1)} Monds short (stock out over stock)`
+          : ""),
       icon: Warehouse,
       classes: "bg-indigo-50 text-indigo-600 border-indigo-200",
       href: "/warehouse",
@@ -299,6 +358,11 @@ export default function DashboardPage() {
       highlight: false,
     },
   ];
+  // Money cards (payable/receivable/bank/cash) link to /ledgers, so the
+  // matrix hides them for Foreman + Plant Manager automatically.
+  const kpis = kpisAll.filter((kpi) => canAccessPage(role, kpi.href));
+  const quickActions = QUICK_ACTIONS.filter((a) => canAccessPage(role, a.page));
+  const myPendingTotal = data.myPendingFuel + data.myPendingSteam + data.myPendingExpenses;
 
   return (
     <div className="space-y-6">
@@ -317,11 +381,12 @@ export default function DashboardPage() {
             Welcome to Stoker Boilers
           </h2>
           <p className="relative text-sm text-gray-300 mt-1 max-w-2xl leading-relaxed">
-            The foreman enters fuel loads, steam and expenses from the Field App. You add the
-            rate and approve them here — vendor and client ledgers, warehouse stock and reports
-            then update on their own.
+            {isForeman
+              ? "Your work is in the Field App — enter fuel loads, steam and expenses for your factory there, and the office adds the rate and approves them."
+              : "The foreman enters fuel loads, steam and expenses from the Field App. You add the rate and approve them here — vendor and client ledgers, warehouse stock and reports then update on their own."}
           </p>
           <div className="relative flex flex-wrap gap-2 mt-4">
+            {canApprove ? (
             <Link
               href="/approvals"
               className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-full bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-bold transition-colors"
@@ -334,6 +399,15 @@ export default function DashboardPage() {
                 </span>
               )}
             </Link>
+            ) : (
+            <Link
+              href="/f/home"
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-full bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-bold transition-colors"
+            >
+              <Smartphone className="w-4 h-4" />
+              Open Field App
+            </Link>
+            )}
             <button
               onClick={() => window.dispatchEvent(new Event("stoker:open-help"))}
               className="inline-flex items-center min-h-[44px] px-4 rounded-full bg-white/10 hover:bg-white/20 text-white text-sm font-bold transition-colors"
@@ -344,8 +418,27 @@ export default function DashboardPage() {
         </div>
       )}
 
-      {/* Pending alert tile */}
-      {data.pendingTotal > 0 ? (
+      {/* Pending alert tile — Admin/Accounts only; foreman gets his own
+          site summary + Field App push instead (stream C defect 4). */}
+      {isForeman ? (
+        <div className="bg-[#181B20] text-white rounded-3xl p-5 sm:p-6">
+          <h2 className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)]">
+            {data.mySiteName ? `Your factory: ${data.mySiteName}` : "Your factory"}
+          </h2>
+          <p className="text-sm text-gray-300 mt-1">
+            {myPendingTotal === 0
+              ? "Nothing from your factory is waiting for office approval."
+              : `${myPendingTotal} ${myPendingTotal === 1 ? "entry" : "entries"} from your factory ${myPendingTotal === 1 ? "is" : "are"} waiting for office approval — ${data.myPendingFuel} fuel · ${data.myPendingSteam} steam · ${data.myPendingExpenses} expenses.`}
+          </p>
+          <Link
+            href="/f/home"
+            className="inline-flex items-center gap-1.5 min-h-[44px] px-5 mt-4 rounded-full bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-bold transition-colors"
+          >
+            <Smartphone className="w-4 h-4" /> Open Field App
+            <ArrowRight className="w-4 h-4" />
+          </Link>
+        </div>
+      ) : !canApprove ? null : data.pendingTotal > 0 ? (
         <Link
           href="/approvals"
           className="flex items-center gap-4 bg-amber-50 border border-amber-300 rounded-3xl p-4 sm:p-5 hover:bg-amber-100/70 transition-colors group"
@@ -386,6 +479,7 @@ export default function DashboardPage() {
       )}
 
       {/* KPI grid */}
+      {kpis.length > 0 && (
       <section aria-label="Key numbers">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {kpis.map((kpi) => {
@@ -415,6 +509,7 @@ export default function DashboardPage() {
           })}
         </div>
       </section>
+      )}
 
       {/* Quick actions */}
       <section aria-label="Quick actions">
@@ -422,15 +517,17 @@ export default function DashboardPage() {
           <h2 className="text-sm font-extrabold uppercase tracking-wider text-gray-500">
             Quick actions
           </h2>
+          {canAccessPage(role, "/boilers") && (
           <Link
             href="/boilers?add=1"
             className="inline-flex items-center gap-1.5 min-h-[44px] px-5 rounded-full bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-bold shadow-sm transition-colors"
           >
             <Plus className="w-4 h-4" /> Add Boiler
           </Link>
+          )}
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-          {QUICK_ACTIONS.map((action) => {
+          {quickActions.map((action) => {
             const Icon = action.icon;
             return (
               <Link
@@ -452,9 +549,11 @@ export default function DashboardPage() {
         </div>
       </section>
 
-      {/* Recent fuel + warehouse by factory */}
+      {/* Recent fuel + warehouse by factory (not for foreman: amounts and
+          other factories' stock are office data) */}
+      {!isForeman && (
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <section className="lg:col-span-2 bg-white border border-gray-200 rounded-3xl overflow-hidden">
+        <section className={`${canAccessPage(role, "/warehouse") ? "lg:col-span-2" : "lg:col-span-3"} bg-white border border-gray-200 rounded-3xl overflow-hidden`}>
           <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
             <h2 className="font-extrabold tracking-tight font-[family-name:var(--font-display)]">
               Recent fuel entries
@@ -472,7 +571,9 @@ export default function DashboardPage() {
                   <th className="px-3 py-3 font-bold">Vendor → Factory</th>
                   <th className="px-3 py-3 font-bold">Item</th>
                   <th className="px-3 py-3 font-bold text-right">Monds</th>
-                  <th className="px-3 py-3 font-bold text-right">Amount</th>
+                  {canSeeMoneyDetails(role) && (
+                    <th className="px-3 py-3 font-bold text-right">Amount</th>
+                  )}
                   <th className="px-5 py-3 font-bold">Status</th>
                 </tr>
               </thead>
@@ -488,9 +589,11 @@ export default function DashboardPage() {
                     </td>
                     <td className="px-3 py-3 whitespace-nowrap">{data.itemName.get(e.fuelItemId) ?? "—"}</td>
                     <td className="px-3 py-3 text-right tabular-nums">{fmtNum(e.qtyMonds)}</td>
-                    <td className="px-3 py-3 text-right tabular-nums font-semibold">
-                      {e.amount != null ? fmtRs(e.amount) : "—"}
-                    </td>
+                    {canSeeMoneyDetails(role) && (
+                      <td className="px-3 py-3 text-right tabular-nums font-semibold">
+                        {e.amount != null ? fmtRs(e.amount) : "—"}
+                      </td>
+                    )}
                     <td className="px-5 py-3">
                       <StatusPill status={e.status} />
                     </td>
@@ -498,7 +601,7 @@ export default function DashboardPage() {
                 ))}
                 {data.recentFuel.length === 0 && (
                   <tr>
-                    <td colSpan={7} className="px-5 py-8 text-center text-gray-500">
+                    <td colSpan={canSeeMoneyDetails(role) ? 7 : 6} className="px-5 py-8 text-center text-gray-500">
                       No fuel entries yet. The foreman&apos;s first load will appear here.
                     </td>
                   </tr>
@@ -508,6 +611,7 @@ export default function DashboardPage() {
           </div>
         </section>
 
+        {canAccessPage(role, "/warehouse") && (
         <section className="bg-white border border-gray-200 rounded-3xl overflow-hidden">
           <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
             <h2 className="font-extrabold tracking-tight font-[family-name:var(--font-display)]">
@@ -518,18 +622,21 @@ export default function DashboardPage() {
             </Link>
           </div>
           <ul className="divide-y divide-gray-100">
-            {data.warehouseBySite.map(({ site, balance }) => (
+            {data.warehouseBySite.map(({ site, balance, short }) => (
               <li key={site.id} className="flex items-center justify-between gap-3 px-5 py-3">
                 <div className="min-w-0">
                   <div className="text-sm font-bold truncate">{site.name}</div>
                   <div className="text-[11px] text-gray-500 truncate">{site.city}</div>
                 </div>
-                <div
-                  className={`text-sm font-extrabold tabular-nums shrink-0 ${
-                    balance <= 0 ? "text-red-500" : "text-gray-900"
-                  }`}
-                >
-                  {fmtNum(balance, 1)} Monds
+                <div className="text-right shrink-0">
+                  <div className="text-sm font-extrabold tabular-nums text-gray-900">
+                    {fmtNum(balance, 1)} Monds
+                  </div>
+                  {short > 0 && (
+                    <div className="text-[11px] font-bold text-red-500 tabular-nums">
+                      {fmtNum(short, 1)} Monds short
+                    </div>
+                  )}
                 </div>
               </li>
             ))}
@@ -539,10 +646,17 @@ export default function DashboardPage() {
           </ul>
           <div className="px-5 py-3 bg-gray-50 border-t border-gray-100 flex items-center justify-between text-sm">
             <span className="font-bold text-gray-500">Total stock</span>
-            <span className="font-extrabold tabular-nums">{fmtNum(data.warehouseTotal, 1)} Monds</span>
+            <span className="font-extrabold tabular-nums">
+              {fmtNum(data.warehouseTotal, 1)} Monds
+              {data.warehouseShort > 0 && (
+                <span className="text-red-500"> · {fmtNum(data.warehouseShort, 1)} short</span>
+              )}
+            </span>
           </div>
         </section>
+        )}
       </div>
+      )}
     </div>
   );
 }

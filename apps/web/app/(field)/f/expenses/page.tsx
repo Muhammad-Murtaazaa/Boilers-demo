@@ -1,12 +1,12 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import {
   Banknote,
   Droplets,
   Fuel,
   Landmark,
-  Package,
   PartyPopper,
   ReceiptText,
   Send,
@@ -14,17 +14,22 @@ import {
   Sparkles,
   UtensilsCrossed,
 } from "lucide-react";
-import { DemoStore } from "../../../demo-store";
+import { DemoStore, photoEntryBlockReason } from "../../../demo-store";
 import type { ExpenseCategory } from "../../../demo-store";
 import {
   Banner,
   EmptyState,
+  EntryPhoto,
+  MAX_EXPENSE_AMOUNT,
+  MAX_NOTE_LEN,
   PageHeader,
   PhotoAttach,
+  ShowMoreButton,
   SiteBar,
   StatusChip,
   byDateDesc,
   cardCls,
+  entryDateError,
   fmtDate,
   fmtRs,
   inputCls,
@@ -33,7 +38,10 @@ import {
   primaryBtnCls,
   todayPKT,
   useFieldContext,
+  useSubmitGuard,
 } from "../_components/field-kit";
+
+const LIST_PAGE = 20;
 
 const CATEGORIES: Array<{
   value: ExpenseCategory;
@@ -44,7 +52,7 @@ const CATEGORIES: Array<{
   { value: "Fuel", hint: "Boiler fuel kharcha", icon: Fuel },
   { value: "Food", hint: "Khana / chai", icon: UtensilsCrossed },
   { value: "Purchase", hint: "Samaan khareeda", icon: ShoppingBag },
-  { value: "Salary", hint: "Tankhwah", icon: Banknote },
+  { value: "Salary", hint: "My Staff wala page", icon: Banknote },
   { value: "Entertainment", hint: "Mehman nawazi", icon: PartyPopper },
   { value: "Misc", hint: "Doosra kharcha", icon: Sparkles },
 ];
@@ -58,8 +66,11 @@ export default function FieldExpensesPage() {
   const [note, setNote] = useState("");
   const [paidFrom, setPaidFrom] = useState<"cash" | "bank">("cash");
   const [photo, setPhoto] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [visibleCount, setVisibleCount] = useState(LIST_PAGE);
+  const guard = useSubmitGuard();
 
   const myExpenses = DemoStore.getExpenses()
     .filter((e) => isMine(ctx, e))
@@ -67,18 +78,44 @@ export default function FieldExpensesPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (photo) {
+      const blockReason = photoEntryBlockReason();
+      if (blockReason) {
+        setError(blockReason);
+        return;
+      }
+    }
+    if (photoBusy) {
+      setError("Photo tayyar ho rahi hai — ek second ruk kar phir bhejein.");
+      return;
+    }
+    if (!guard.begin()) return; // double-tap: first submit already writing
     setError(null);
     setSuccess(null);
 
-    if (!ctx.site) {
-      setError("No site is selected, so this expense cannot be saved.");
-      return;
-    }
+    const fail = (msg: string) => {
+      guard.end();
+      setError(msg);
+    };
+    if (!ctx.site) return fail("No site is selected, so this expense cannot be saved.");
     const amt = Number(amount);
-    if (!category) return setError("Category select karein.");
-    if (!Number.isFinite(amt) || amt <= 0)
-      return setError("Amount sahi likhein (0 se zyada).");
-    if (!date) return setError("Date select karein.");
+    if (!category) return fail("Category select karein.");
+    // Salary must go through the Staff tab / payroll — an expense here
+    // would count the same salary twice in the cash book.
+    if (category === "Salary")
+      return fail(
+        "Salary yahan nahi — 'My Staff' se dein, warna do dafa count ho jayegi."
+      );
+    if (!Number.isFinite(amt) || amt < 1)
+      return fail("Amount sahi likhein (kam se kam Rs. 1).");
+    if (amt > MAX_EXPENSE_AMOUNT)
+      return fail(
+        `Amount ${fmtRs(MAX_EXPENSE_AMOUNT)} se zyada nahi ho sakta — amount check karein, itna bara kharcha office se confirm karwayein.`
+      );
+    if (note.trim().length > MAX_NOTE_LEN)
+      return fail(`Note bohat lamba hai (max ${MAX_NOTE_LEN} characters).`);
+    const dateError = entryDateError(date);
+    if (dateError) return fail(dateError);
 
     const created = DemoStore.addExpense({
       date,
@@ -94,19 +131,21 @@ export default function FieldExpensesPage() {
     });
 
     if (!created) {
+      guard.end(500);
       setError("Expense save nahi hua. Details check kar ke dobara try karein.");
       return;
     }
 
     setSuccess(
-      `Expense ${created.entryNo} (${fmtRs(created.amount)}) bhej diya gaya — office approval pending hai.`
+      `Expense ${created.entryNo} (${fmtRs(created.amount)}) is phone par save ho gaya hai. Internet milte hi office pohanch jayega, phir approval pending hoga.`
     );
     setCategory("");
     setAmount("");
     setNote("");
-    setPhoto(null);
+    setPhoto(null); // photo must never ride along to the next entry
     setPaidFrom("cash");
     setDate(todayPKT());
+    guard.end(1000); // swallow the second tap of a double-tap
   };
 
   return (
@@ -158,6 +197,22 @@ export default function FieldExpensesPage() {
           </div>
         </div>
 
+        {category === "Salary" && (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-3">
+            <p className="text-sm font-bold text-amber-900">
+              Salary Staff tab se dein — yahan expense banane se tankhwah do dafa count
+              ho jayegi (ek payroll mein, ek expense mein). Staff tab se di gayi salary
+              payroll mein khud paid dikhti hai.
+            </p>
+            <Link
+              href="/f/staff"
+              className="w-full min-h-[52px] bg-emerald-600 active:bg-emerald-800 text-white font-extrabold rounded-xl flex items-center justify-center gap-2"
+            >
+              <Banknote className="w-5 h-5" /> My Staff — salary dein
+            </Link>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-3">
           <div>
             <label htmlFor="exp-amount" className={labelCls}>
@@ -168,6 +223,7 @@ export default function FieldExpensesPage() {
               type="number"
               inputMode="decimal"
               min="0"
+              max={MAX_EXPENSE_AMOUNT}
               step="any"
               placeholder="e.g. 2500"
               value={amount}
@@ -182,6 +238,7 @@ export default function FieldExpensesPage() {
             <input
               id="exp-date"
               type="date"
+              max={todayPKT()}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className={inputCls}
@@ -198,6 +255,7 @@ export default function FieldExpensesPage() {
             type="text"
             autoComplete="off"
             placeholder="e.g. Diesel 20 litre generator ke liye"
+            maxLength={MAX_NOTE_LEN}
             value={note}
             onChange={(e) => setNote(e.target.value)}
             className={inputCls}
@@ -234,10 +292,35 @@ export default function FieldExpensesPage() {
           </div>
         </div>
 
-        <PhotoAttach label="Receipt photo (agar hai)" value={photo} onChange={setPhoto} />
+        <PhotoAttach
+          label="Receipt photo (agar hai)"
+          value={photo}
+          onChange={(next) => {
+            if (next) {
+              const blockReason = photoEntryBlockReason();
+              if (blockReason) {
+                setError(blockReason);
+                return;
+              }
+            }
+            setPhoto(next);
+          }}
+          onBusyChange={setPhotoBusy}
+        />
 
-        <button type="submit" disabled={!ctx.site} className={primaryBtnCls}>
-          <Send className="w-5 h-5" /> Send for approval
+        <button
+          type="submit"
+          disabled={!ctx.site || guard.submitting || photoBusy || category === "Salary"}
+          className={primaryBtnCls}
+        >
+          <Send className="w-5 h-5" />{" "}
+          {category === "Salary"
+            ? "Salary Staff tab se dein"
+            : photoBusy
+              ? "Photo tayyar ho rahi hai…"
+              : guard.submitting
+                ? "Bhej rahe hain…"
+                : "Approval ke liye bhejein"}
         </button>
       </form>
 
@@ -251,7 +334,7 @@ export default function FieldExpensesPage() {
           <EmptyState>Abhi koi expense nahi likha. Upar se pehla kharcha add karein.</EmptyState>
         ) : (
           <ul className="divide-y divide-gray-100">
-            {myExpenses.map((exp) => (
+            {myExpenses.slice(0, visibleCount).map((exp) => (
               <li key={exp.id} className="py-3.5 space-y-1.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -275,20 +358,17 @@ export default function FieldExpensesPage() {
                   </div>
                 )}
                 {exp.photo && (
-                  <img
-                    src={exp.photo}
-                    alt={`Receipt for ${exp.entryNo}`}
-                    className="w-full max-h-40 object-cover rounded-2xl border border-gray-200"
-                  />
+                  <EntryPhoto src={exp.photo} alt={`Receipt for ${exp.entryNo}`} />
                 )}
               </li>
             ))}
           </ul>
         )}
-        <p className="text-xs text-gray-400 mt-3 flex items-start gap-1.5">
-          <Package className="w-3.5 h-3.5 mt-px shrink-0" />
-          Staff ki tankhwah &ldquo;My Staff&rdquo; se dein — woh payroll mein bhi dikhti hai.
-        </p>
+        <ShowMoreButton
+          shown={Math.min(visibleCount, myExpenses.length)}
+          total={myExpenses.length}
+          onMore={() => setVisibleCount((c) => c + LIST_PAGE)}
+        />
       </section>
     </div>
   );

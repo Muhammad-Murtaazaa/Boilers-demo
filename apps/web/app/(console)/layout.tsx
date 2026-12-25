@@ -31,6 +31,7 @@ import {
   LifeBuoy,
   ListFilter,
   AlertTriangle,
+  Lock,
 } from "lucide-react";
 import {
   DemoStore,
@@ -38,10 +39,13 @@ import {
   type Role,
   getSyncStatus,
   subscribeSyncStatus,
+  awaitSharedReset,
   type SyncStatus,
 } from "../demo-store";
 import GlobalSearch from "./_components/GlobalSearch";
 import HelpModal from "./_components/HelpModal";
+import Modal from "./_components/Modal";
+import { ROLE_MODULES, canAccessPage } from "./_components/role-access";
 import { useState, useRef, useEffect } from "react";
 
 type NavItem = { href: string; label: string; icon: React.ElementType };
@@ -83,34 +87,17 @@ const NAV_GROUPS: NavGroup[] = [
 
 const ALL_ITEMS: NavItem[] = NAV_GROUPS.flatMap((g) => g.items);
 
-/** Role-simple views: only the pages each role actually needs.
- *  Admin sees everything (grouped view by default). Foreman works in
- *  the field app, so the console shows him the Dashboard plus the
- *  Field App link only. */
-const ROLE_SIMPLE_MODULES: Record<Role, string[]> = {
-  Admin: ALL_ITEMS.map((i) => i.href),
-  Accounts: [
-    "/dashboard",
-    "/approvals",
-    "/deliveries",
-    "/ledgers",
-    "/expenses",
-    "/reports",
-    "/payroll",
-  ],
-  "Plant Manager": [
-    "/dashboard",
-    "/deliveries",
-    "/warehouse",
-    "/steam",
-    "/boilers",
-    "/sites",
-    "/reports",
-  ],
-  Foreman: ["/dashboard"],
-};
+/** The role matrix lives in _components/role-access.ts (shared with
+ *  GlobalSearch). It drives the nav, the direct-URL route guard in the
+ *  main viewport below, and bell/reset visibility. Admin sees everything;
+ *  every other role only its matrix — there is no "see everything" for
+ *  non-admins. Foreman works in the field app, so the console shows him
+ *  the Dashboard plus the Field App link only. */
 
-const SIMPLE_PREF_KEY = "stoker-simple-view-pref"; // "simple" | "full" once the user toggles manually
+// Simple/full preference is Admin-only and keyed per user id, so one
+// user's choice can never leak into another user's session on the same
+// device. ("simple" | "full" once that Admin toggles manually.)
+const simplePrefKey = (userId: string) => `stoker-simple-view-pref:${userId}`;
 
 const FOCUS_RING =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600] focus-visible:ring-offset-1 focus-visible:ring-offset-[#181B20]";
@@ -135,16 +122,26 @@ export default function ConsoleLayout({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
   const [activeUser, setActiveUser] = useState<AppUser | null>(null);
+  // False until the first store read lands. Until then the nav renders
+  // empty and page content is withheld, so a non-admin never sees a flash
+  // of the full nav or of a gated page on load / direct URL.
+  const [userLoaded, setUserLoaded] = useState(false);
   const [allUsers, setAllUsers] = useState<AppUser[]>([]);
   const [siteNames, setSiteNames] = useState<Record<string, string>>({});
   const [companyName, setCompanyName] = useState("Stoker Boilers");
-  const [simpleView, setSimpleView] = useState(false);
+  // Default to the simple (role-matrix) view: full grouped nav is an
+  // Admin-only opt-in applied after the user is known, never the
+  // first-paint state.
+  const [simpleView, setSimpleView] = useState(true);
   const [searchOpen, setSearchOpen] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>("syncing");
   const [pendingCount, setPendingCount] = useState(0);
   const userMenuRef = useRef<HTMLDivElement>(null);
+  const userMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const mobileMenuButtonRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
 
   // Shared live-sync status pill (DemoStore sync engine)
   useEffect(() => {
@@ -155,6 +152,7 @@ export default function ConsoleLayout({
 
   const refreshUser = () => {
     setActiveUser(DemoStore.getActiveUser());
+    setUserLoaded(true);
     setAllUsers(DemoStore.getUsers());
     const names: Record<string, string> = {};
     for (const s of DemoStore.getSites()) names[s.id] = s.name;
@@ -177,32 +175,39 @@ export default function ConsoleLayout({
   }, [pathname]);
 
   const isForeman = activeUser?.role === "Foreman";
+  const isAdmin = activeUser?.role === "Admin";
 
-  // Simple view: a manual toggle (persisted) wins; otherwise Admin gets
-  // the full grouped view and every other role its simple list.
-  // Foreman is always simple — he has no console modules.
+  // Simple view: "see everything" (full grouped nav) is Admin-only.
+  // Non-admins always see exactly their role matrix — no toggle, and a
+  // stored preference from another user on this device cannot widen it.
+  // For an Admin, his own per-user manual toggle (persisted) wins;
+  // otherwise he gets the full grouped view.
   useEffect(() => {
     if (!activeUser) return;
-    if (activeUser.role === "Foreman") {
+    if (activeUser.role !== "Admin") {
       setSimpleView(true);
       return;
     }
     let pref: string | null = null;
     try {
-      pref = localStorage.getItem(SIMPLE_PREF_KEY);
+      pref = localStorage.getItem(simplePrefKey(activeUser.id));
     } catch {
       pref = null;
     }
     if (pref === "simple") setSimpleView(true);
     else if (pref === "full") setSimpleView(false);
-    else setSimpleView(activeUser.role !== "Admin");
+    else setSimpleView(false);
   }, [activeUser?.id, activeUser?.role]);
 
   const toggleSimpleView = () => {
+    // Admin only — the toggle is not rendered for other roles, and this
+    // guard keeps it that way even if a stale handler fires.
+    if (!activeUser || activeUser.role !== "Admin") return;
+    const userId = activeUser.id;
     setSimpleView((prev) => {
       const next = !prev;
       try {
-        localStorage.setItem(SIMPLE_PREF_KEY, next ? "simple" : "full");
+        localStorage.setItem(simplePrefKey(userId), next ? "simple" : "full");
       } catch {
         // ignore
       }
@@ -237,6 +242,69 @@ export default function ConsoleLayout({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
+  // User menu: Escape closes and returns focus to the menu button.
+  useEffect(() => {
+    if (!isUserMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setIsUserMenuOpen(false);
+        userMenuButtonRef.current?.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [isUserMenuOpen]);
+
+  // Mobile drawer: initial focus on its Close button, Tab trapped
+  // inside, Escape closes, focus restored to the opener on close.
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const opener = document.activeElement as HTMLElement | null;
+    const drawer = drawerRef.current;
+    drawer
+      ?.querySelector<HTMLElement>(
+        "button:not([disabled]), [href], [tabindex]:not([tabindex='-1'])"
+      )
+      ?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setMobileOpen(false);
+        return;
+      }
+      if (e.key !== "Tab" || !drawerRef.current) return;
+      const focusables = Array.from(
+        drawerRef.current.querySelectorAll<HTMLElement>(
+          "button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex='-1'])"
+        )
+      ).filter((el) => el.offsetParent !== null);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0] as HTMLElement;
+      const last = focusables[focusables.length - 1] as HTMLElement;
+      if (!drawerRef.current.contains(document.activeElement)) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      } else if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      if (opener?.isConnected) opener.focus?.();
+      else mobileMenuButtonRef.current?.focus();
+    };
+  }, [mobileOpen]);
+
   const isActive = (href: string) =>
     pathname === href || pathname.startsWith(href + "/");
 
@@ -245,16 +313,28 @@ export default function ConsoleLayout({
     g.items.some((i) => i.href === currentItem?.href)
   );
 
-  const requestReset = () => setResetConfirmOpen(true);
+  // Reset Demo wipes the shared data for everyone — Admin only. The
+  // buttons are hidden for other roles; these guards are the second lock.
+  const requestReset = () => {
+    if (!isAdmin) return;
+    setResetConfirmOpen(true);
+  };
 
-  const confirmReset = () => {
+  const confirmReset = async () => {
+    if (!isAdmin) return;
     setResetConfirmOpen(false);
     setResetting(true);
     DemoStore.resetDemo();
-    setTimeout(() => {
-      setResetting(false);
-      window.location.reload();
-    }, 400);
+    // Wait for the shared reset to persist server-side before
+    // reloading, instead of racing the reset POST (Stream E5).
+    // Cap the wait so a hung network cannot trap the admin here;
+    // the poll's per-collection push converges the server anyway.
+    await Promise.race([
+      awaitSharedReset(),
+      new Promise((resolve) => setTimeout(resolve, 10000)),
+    ]);
+    setResetting(false);
+    window.location.reload();
   };
 
   const handleSwitchUser = (userId: string) => {
@@ -277,11 +357,11 @@ export default function ConsoleLayout({
     }
   };
 
-  // Maintenance is Admin only — hidden for every other role, always.
-  const canSeeItem = (item: NavItem): boolean => {
-    if (item.href === "/maintenance") return activeUser?.role === "Admin";
-    return true;
-  };
+  // Nav visibility = the role matrix, in both views. Maintenance and
+  // Settings are Admin-only because no other role's matrix contains them.
+  // No known user yet -> nothing renders (no full-nav flash on load).
+  const canSeeItem = (item: NavItem): boolean =>
+    canAccessPage(activeUser?.role, item.href);
 
   const renderNavLink = (item: NavItem, iconOnly: boolean, onNavigate?: () => void) => {
     const Icon = item.icon;
@@ -332,7 +412,7 @@ export default function ConsoleLayout({
 
   const simpleItems: NavItem[] =
     simpleView && activeUser
-      ? ROLE_SIMPLE_MODULES[activeUser.role]
+      ? ROLE_MODULES[activeUser.role]
           .map((href) => ALL_ITEMS.find((i) => i.href === href))
           .filter((i): i is NavItem => Boolean(i))
           .filter(canSeeItem)
@@ -352,7 +432,9 @@ export default function ConsoleLayout({
               <p className="px-3 mb-2 text-[11px] leading-snug text-gray-500">
                 {isForeman
                   ? "Foreman work happens in the Field App below."
-                  : "Just the pages for your job. Turn off Simple view below to see everything."}
+                  : isAdmin
+                    ? "Just the pages for your job. Turn off Simple view below to see everything."
+                    : "Just the pages for your job."}
               </p>
             </>
           )}
@@ -381,8 +463,9 @@ export default function ConsoleLayout({
         })
       )}
 
-      {/* Simple view toggle (not for Foreman — he has no console modules) */}
-      {!isForeman && (
+      {/* Simple view toggle — Admin only. Other roles always see exactly
+          their role matrix; there is no "see everything" for them. */}
+      {isAdmin && (
         <div className="pt-1">
           {iconOnly ? (
             <button
@@ -466,15 +549,17 @@ export default function ConsoleLayout({
         <LifeBuoy className="w-5 h-5 shrink-0 text-[#FF6600]" />
         {!iconOnly && <span>Help / Getting Started</span>}
       </button>
-      <button
-        onClick={requestReset}
-        title="Reset All Demo Data"
-        aria-label="Reset demo data"
-        className={`w-full flex items-center gap-3 rounded-xl px-3 min-h-[44px] text-sm font-semibold text-gray-400 hover:bg-white/[0.06] hover:text-white transition-colors ${FOCUS_RING} ${iconOnly ? "justify-center px-0" : ""}`}
-      >
-        <RefreshCw className={`w-5 h-5 shrink-0 text-[#FF6600] ${resetting ? "animate-spin" : ""}`} />
-        {!iconOnly && <span>Reset Demo</span>}
-      </button>
+      {isAdmin && (
+        <button
+          onClick={requestReset}
+          title="Reset All Demo Data (Admin only)"
+          aria-label="Reset demo data"
+          className={`w-full flex items-center gap-3 rounded-xl px-3 min-h-[44px] text-sm font-semibold text-gray-400 hover:bg-white/[0.06] hover:text-white transition-colors ${FOCUS_RING} ${iconOnly ? "justify-center px-0" : ""}`}
+        >
+          <RefreshCw className={`w-5 h-5 shrink-0 text-[#FF6600] ${resetting ? "animate-spin" : ""}`} />
+          {!iconOnly && <span>Reset Demo</span>}
+        </button>
+      )}
       {!iconOnly && activeUser && (
         <div className="flex items-center gap-2.5 px-3 pt-3 pb-1 min-w-0">
           <span className="w-8 h-8 rounded-full bg-[#FF6600]/15 border border-[#FF6600]/40 text-[#FF6600] text-[11px] font-black flex items-center justify-center shrink-0">
@@ -503,8 +588,29 @@ export default function ConsoleLayout({
     </div>
   );
 
+  // Route guard: the role matrix is enforced on direct URL access, not
+  // just hidden in the nav. A known console page outside the active
+  // role's matrix renders a clear "No access" panel INSTEAD of the page
+  // (the page component never mounts, so none of its actions can run).
+  // Unknown paths (no matching nav item) render as before.
+  const routeAllowed =
+    !currentItem || canAccessPage(activeUser?.role, currentItem.href);
+  const myPages: NavItem[] = activeUser
+    ? ROLE_MODULES[activeUser.role]
+        .map((href) => ALL_ITEMS.find((i) => i.href === href))
+        .filter((i): i is NavItem => Boolean(i))
+    : [];
+
   return (
-    <div className="app-shell h-screen bg-[#F3F4F7] text-[#111827] flex antialiased overflow-hidden">
+    <div className="app-shell relative h-screen bg-[#F3F4F7] text-[#111827] flex antialiased overflow-hidden">
+      {/* Skip link: first tab stop, visible only on focus, jumps past
+          the ~25-stop sidebar/header shell to the page content. */}
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:absolute focus:top-3 focus:left-3 focus:z-[80] focus:rounded-full focus:bg-[#FF6600] focus:px-4 focus:py-2.5 focus:text-sm focus:font-bold focus:text-white focus:shadow-lg focus:outline-none focus:ring-2 focus:ring-[#FF6600] focus:ring-offset-2"
+      >
+        Skip to main content
+      </a>
       {/* Desktop sidebar */}
       <aside
         className={`hidden md:flex flex-col shrink-0 transition-[width] duration-200 ${collapsed ? "w-[76px]" : "w-[264px]"}`}
@@ -514,9 +620,17 @@ export default function ConsoleLayout({
 
       {/* Mobile slide-over sidebar */}
       {mobileOpen && (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <button
-            aria-label="Close menu"
+        <div
+          ref={drawerRef}
+          id="mobile-nav-drawer"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Main menu"
+          className="fixed inset-0 z-50 md:hidden"
+        >
+          {/* Backdrop is mouse-only: not a tab stop (Escape / X close). */}
+          <div
+            aria-hidden="true"
             onClick={() => setMobileOpen(false)}
             className="absolute inset-0 bg-black/50 backdrop-blur-[2px]"
           />
@@ -524,7 +638,7 @@ export default function ConsoleLayout({
             <button
               aria-label="Close menu"
               onClick={() => setMobileOpen(false)}
-              className="absolute top-4 right-3 z-10 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white"
+              className={`absolute top-4 right-3 z-10 w-11 h-11 rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white ${FOCUS_RING}`}
             >
               <X className="w-4 h-4" />
             </button>
@@ -538,8 +652,12 @@ export default function ConsoleLayout({
         {/* Top bar */}
         <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-200/90 px-3 sm:px-5 py-2.5 flex items-center gap-2 sm:gap-3 shrink-0">
           <button
+            ref={mobileMenuButtonRef}
             onClick={() => setMobileOpen(true)}
             aria-label="Open menu"
+            aria-expanded={mobileOpen}
+            aria-controls="mobile-nav-drawer"
+            aria-haspopup="dialog"
             className="md:hidden w-11 h-11 rounded-xl bg-gray-100 hover:bg-gray-200 flex items-center justify-center text-gray-700 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
           >
             <Menu className="w-5 h-5" />
@@ -554,7 +672,7 @@ export default function ConsoleLayout({
           </button>
 
           <div className="min-w-0">
-            <nav aria-label="Breadcrumb" className="text-[11px] font-semibold text-gray-400 truncate">
+            <nav aria-label="Breadcrumb" className="text-[11px] font-semibold text-gray-500 truncate">
               {currentGroup ? (
                 <>
                   <span>{currentGroup.title}</span>
@@ -578,8 +696,8 @@ export default function ConsoleLayout({
           >
             <Search className="w-4 h-4 shrink-0" />
             <span className="hidden lg:inline text-sm">Search anything…</span>
-            <kbd className="hidden lg:inline text-[10px] font-bold text-gray-400 border border-gray-300 rounded-md px-1.5 py-0.5 bg-white">
-              Ctrl+K
+            <kbd className="hidden lg:inline text-[10px] font-bold text-gray-500 border border-gray-300 rounded-md px-1.5 py-0.5 bg-white">
+              Ctrl/⌘K
             </kbd>
           </button>
 
@@ -591,19 +709,27 @@ export default function ConsoleLayout({
                 ? "Live — shared with everyone"
                 : syncStatus === "syncing"
                   ? "Syncing…"
-                  : "Offline — will sync when back"
+                  : syncStatus === "pending"
+                    ? "Waiting — changes not yet sent"
+                    : syncStatus === "storage-full"
+                      ? "Storage full — free space so entries can save and sync"
+                      : "Offline — will sync when back"
             }
             aria-label={
               syncStatus === "live"
                 ? "Live, shared with everyone"
                 : syncStatus === "syncing"
                   ? "Syncing"
-                  : "Offline, will sync when back"
+                  : syncStatus === "pending"
+                    ? "Waiting, changes not yet sent"
+                    : syncStatus === "storage-full"
+                      ? "Storage full, free space so entries can save and sync"
+                      : "Offline, will sync when back"
             }
             className={`flex items-center gap-1.5 min-h-[44px] px-3 rounded-full border text-xs font-bold shrink-0 ${
               syncStatus === "live"
                 ? "bg-emerald-50 border-emerald-200 text-emerald-700"
-                : syncStatus === "syncing"
+                : syncStatus === "syncing" || syncStatus === "pending"
                   ? "bg-amber-50 border-amber-200 text-amber-700"
                   : "bg-red-50 border-red-200 text-red-600"
             }`}
@@ -612,17 +738,34 @@ export default function ConsoleLayout({
               className={`w-2 h-2 rounded-full shrink-0 ${
                 syncStatus === "live"
                   ? "bg-emerald-500"
-                  : syncStatus === "syncing"
+                  : syncStatus === "syncing" || syncStatus === "pending"
                     ? "bg-amber-500 animate-pulse"
                     : "bg-red-500"
               }`}
             />
-            <span className="hidden xl:inline">
+            {/* Text from sm up (short form until xl) — never dot-only
+                above phone width; below sm the aria-label carries it. */}
+            <span className="hidden sm:inline xl:hidden" aria-hidden="true">
+              {syncStatus === "live"
+                ? "Live"
+                : syncStatus === "syncing"
+                  ? "Syncing…"
+                  : syncStatus === "pending"
+                    ? "Waiting"
+                    : syncStatus === "storage-full"
+                      ? "Storage full"
+                      : "Offline"}
+            </span>
+            <span className="hidden xl:inline" aria-hidden="true">
               {syncStatus === "live"
                 ? "Live — shared with everyone"
                 : syncStatus === "syncing"
                   ? "Syncing…"
-                  : "Offline — will sync when back"}
+                  : syncStatus === "pending"
+                    ? "Waiting — changes not yet sent"
+                    : syncStatus === "storage-full"
+                      ? "Storage full"
+                      : "Offline — will sync when back"}
             </span>
           </span>
 
@@ -638,22 +781,32 @@ export default function ConsoleLayout({
 
           <Link
             href="/f/home"
-            className="hidden sm:flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-bold text-[#FF6600] bg-orange-50 hover:bg-orange-100 rounded-full border border-orange-200 transition-colors shrink-0"
+            className={
+              isForeman
+                ? // The foreman's real workplace — always visible, filled.
+                  "flex items-center gap-1.5 px-3.5 min-h-[44px] text-xs font-extrabold text-white bg-[#FF6600] hover:bg-orange-600 rounded-full shadow-[0_4px_12px_rgba(255,102,0,0.35)] transition-colors shrink-0"
+                : "hidden sm:flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-bold text-[#FF6600] bg-orange-50 hover:bg-orange-100 rounded-full border border-orange-200 transition-colors shrink-0"
+            }
           >
             <Smartphone className="w-3.5 h-3.5" />
-            <span>Field App</span>
+            <span>{isForeman ? "Open Field App" : "Field App"}</span>
           </Link>
 
-          <button
-            onClick={requestReset}
-            title="Reset All Demo Data"
-            aria-label="Reset demo data"
-            className="hidden sm:flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-full border border-gray-200 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
-          >
-            <RefreshCw className={`w-3 h-3 text-[#FF6600] ${resetting ? "animate-spin" : ""}`} />
-            <span>Reset Demo</span>
-          </button>
+          {isAdmin && (
+            <button
+              onClick={requestReset}
+              title="Reset All Demo Data (Admin only)"
+              aria-label="Reset demo data"
+              className="hidden sm:flex items-center gap-1.5 px-3 min-h-[44px] text-xs font-semibold text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-full border border-gray-200 transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
+            >
+              <RefreshCw className={`w-3 h-3 text-[#FF6600] ${resetting ? "animate-spin" : ""}`} />
+              <span>Reset Demo</span>
+            </button>
+          )}
 
+          {/* Approvals bell — only roles whose matrix includes Approvals
+              (Admin, Accounts). Foreman/Plant Manager never see it. */}
+          {canAccessPage(activeUser?.role, "/approvals") && (
           <Link
             href="/approvals"
             aria-label={
@@ -675,13 +828,27 @@ export default function ConsoleLayout({
               </span>
             )}
           </Link>
+          )}
 
           {/* User Profile & Account Switcher Dropdown */}
-          <div className="relative shrink-0" ref={userMenuRef}>
+          <div
+            className="relative shrink-0"
+            ref={userMenuRef}
+            onBlur={(e) => {
+              // Close when focus leaves the menu entirely (Tab away).
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setIsUserMenuOpen(false);
+              }
+            }}
+          >
             <button
+              ref={userMenuButtonRef}
               onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
               aria-label="Switch active user"
-              className="flex items-center gap-2 pl-1.5 pr-2 min-h-[44px] rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all text-left"
+              aria-haspopup="true"
+              aria-expanded={isUserMenuOpen}
+              aria-controls="user-switcher-menu"
+              className="flex items-center gap-2 pl-1.5 pr-2 min-h-[44px] rounded-full hover:bg-gray-100 border border-transparent hover:border-gray-200 transition-all text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600]"
             >
               <span className="w-8 h-8 rounded-full bg-orange-50 border border-orange-200 text-[#FF6600] text-[11px] font-black flex items-center justify-center shrink-0">
                 {activeUser ? initials(activeUser.name) : "?"}
@@ -697,29 +864,31 @@ export default function ConsoleLayout({
                     : ""}
                 </span>
               </div>
-              <ChevronDown className={`w-3.5 h-3.5 text-gray-400 transition-transform ${isUserMenuOpen ? "rotate-180" : ""}`} />
+              <ChevronDown className={`w-3.5 h-3.5 text-gray-500 transition-transform ${isUserMenuOpen ? "rotate-180" : ""}`} />
             </button>
 
             {isUserMenuOpen && (
-              <div className="absolute top-full right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-gray-200 p-3 z-50">
+              <div id="user-switcher-menu" className="absolute top-full right-0 mt-2 w-80 max-w-[calc(100vw-2rem)] bg-white rounded-2xl shadow-2xl border border-gray-200 p-3 z-50">
                 <div className="flex items-center justify-between pb-2 border-b border-gray-100 mb-2">
                   <div className="flex flex-col">
-                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-gray-500">
                       Switch Active Role / User
                     </span>
                     <span className="text-[11px] text-gray-500">
                       See the software as that person sees it
                     </span>
                   </div>
-                  <Link
-                    href="/settings"
-                    onClick={() => setIsUserMenuOpen(false)}
-                    className="w-11 h-11 flex items-center justify-center hover:bg-gray-100 rounded-lg text-gray-500 hover:text-[#FF6600]"
-                    title="Manage users in Settings"
-                    aria-label="Manage users in Settings"
-                  >
-                    <Settings className="w-4 h-4" />
-                  </Link>
+                  {isAdmin && (
+                    <Link
+                      href="/settings"
+                      onClick={() => setIsUserMenuOpen(false)}
+                      className="w-11 h-11 flex items-center justify-center hover:bg-gray-100 rounded-lg text-gray-500 hover:text-[#FF6600]"
+                      title="Manage users in Settings"
+                      aria-label="Manage users in Settings"
+                    >
+                      <Settings className="w-4 h-4" />
+                    </Link>
+                  )}
                 </div>
 
                 <div className="space-y-1.5 max-h-80 overflow-y-auto">
@@ -729,7 +898,13 @@ export default function ConsoleLayout({
                       <button
                         key={u.id}
                         onClick={() => handleSwitchUser(u.id)}
-                        className={`w-full flex items-center justify-between gap-2 p-2 min-h-[44px] rounded-xl text-left transition-all ${
+                        aria-current={isSelected ? "true" : undefined}
+                        aria-label={
+                          isSelected
+                            ? `${u.name}, ${u.role} (current user)`
+                            : `${u.name}, ${u.role}`
+                        }
+                        className={`w-full flex items-center justify-between gap-2 p-2 min-h-[44px] rounded-xl text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600] ${
                           isSelected
                             ? "bg-orange-50/80 border border-orange-200"
                             : "hover:bg-gray-50 border border-transparent"
@@ -747,7 +922,7 @@ export default function ConsoleLayout({
                             <div className="text-[10px] text-gray-500 truncate">
                               {u.siteId && siteNames[u.siteId]
                                 ? siteNames[u.siteId]
-                                : u.phone || "Head office"}
+                                : u.phone || "Office"}
                             </div>
                           </div>
                         </div>
@@ -764,13 +939,15 @@ export default function ConsoleLayout({
                     <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
                     Each role sees its own pages
                   </span>
-                  <Link
-                    href="/settings"
-                    onClick={() => setIsUserMenuOpen(false)}
-                    className="font-bold text-[#FF6600] hover:underline"
-                  >
-                    Users &rarr;
-                  </Link>
+                  {isAdmin && (
+                    <Link
+                      href="/settings"
+                      onClick={() => setIsUserMenuOpen(false)}
+                      className="font-bold text-[#FF6600] hover:underline"
+                    >
+                      Users &rarr;
+                    </Link>
+                  )}
                 </div>
               </div>
             )}
@@ -778,8 +955,116 @@ export default function ConsoleLayout({
         </header>
 
         {/* Main App Content Viewport */}
-        <main className="flex-1 overflow-y-auto overflow-x-hidden min-w-0">
-          <div className="max-w-[1400px] w-full mx-auto p-4 sm:p-6 lg:p-8">{children}</div>
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 outline-none"
+        >
+          <div className="max-w-[1400px] w-full mx-auto p-4 sm:p-6 lg:p-8">
+            {!userLoaded ? (
+              // Withhold page content until the active user (and so the
+              // role) is known — a gated page must never flash or mount
+              // for the wrong role on load / direct URL.
+              <div
+                role="status"
+                aria-label="Loading"
+                className="bg-white border border-gray-200 rounded-3xl px-6 py-16 text-center"
+              >
+                <span className="mx-auto block w-10 h-10 rounded-full border-[3px] border-orange-100 border-t-[#FF6600] animate-spin" />
+                <p className="text-sm font-semibold text-gray-500 mt-4">Loading…</p>
+              </div>
+            ) : currentItem && !routeAllowed ? (
+              <div className="bg-white border border-gray-200 rounded-3xl px-6 py-12 text-center space-y-4">
+                <div className="mx-auto w-14 h-14 rounded-2xl bg-orange-50 border border-orange-200 text-[#FF6600] flex items-center justify-center">
+                  <Lock className="w-7 h-7" />
+                </div>
+                <h2 className="text-lg font-extrabold text-gray-900">
+                  No access for your role
+                </h2>
+                <p className="text-sm text-gray-500 max-w-md mx-auto leading-relaxed">
+                  <strong className="text-gray-700">{currentItem.label}</strong>{" "}
+                  is not part of the{" "}
+                  {activeUser ? (
+                    <>
+                      <strong className="text-gray-700">{activeUser.role}</strong>{" "}
+                      role. You are signed in as {activeUser.name} (
+                      {activeUser.role}).
+                    </>
+                  ) : (
+                    <>current role. No active user is selected.</>
+                  )}{" "}
+                  If you need this page, please ask the Admin.
+                </p>
+                {isForeman ? (
+                  <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-1">
+                    <Link
+                      href="/f/home"
+                      className="inline-flex items-center gap-2 min-h-[48px] px-6 rounded-full bg-[#FF6600] hover:bg-orange-600 text-white text-sm font-extrabold shadow-[0_4px_14px_rgba(255,102,0,0.35)] transition-colors"
+                    >
+                      <Smartphone className="w-4 h-4" />
+                      Open Field App — my work
+                    </Link>
+                    <Link
+                      href="/dashboard"
+                      className="inline-flex items-center gap-2 min-h-[48px] px-6 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-sm font-bold transition-colors"
+                    >
+                      <LayoutDashboard className="w-4 h-4" />
+                      Go to Dashboard
+                    </Link>
+                  </div>
+                ) : (
+                  myPages.length > 0 && (
+                    <div className="pt-1">
+                      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-gray-500 mb-2.5">
+                        Your pages
+                      </p>
+                      <div className="flex flex-wrap items-center justify-center gap-2">
+                        {myPages.map((item) => {
+                          const Icon = item.icon;
+                          return (
+                            <Link
+                              key={item.href}
+                              href={item.href}
+                              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-full bg-gray-100 hover:bg-orange-50 hover:text-[#FF6600] border border-gray-200 hover:border-orange-200 text-gray-700 text-sm font-bold transition-colors"
+                            >
+                              <Icon className="w-4 h-4" />
+                              {item.label}
+                            </Link>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )
+                )}
+              </div>
+            ) : (
+              <>
+                {isForeman && pathname === "/dashboard" && (
+                  <Link
+                    href="/f/home"
+                    className="mb-5 flex items-center gap-4 rounded-3xl bg-[#181B20] px-5 py-4 sm:px-6 text-white shadow-lg hover:bg-[#20242b] transition-colors"
+                  >
+                    <span className="w-12 h-12 rounded-2xl bg-[#FF6600] flex items-center justify-center shrink-0 shadow-[0_4px_12px_rgba(255,102,0,0.4)]">
+                      <Smartphone className="w-6 h-6" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-base sm:text-lg font-extrabold tracking-tight">
+                        Your work is in the Field App
+                      </span>
+                      <span className="block text-sm text-gray-500">
+                        Fuel loads, steam, expenses, warehouse and staff salary —
+                        tap to open it.
+                      </span>
+                    </span>
+                    <span className="shrink-0 rounded-full bg-[#FF6600] px-4 py-2 text-sm font-extrabold">
+                      Open
+                    </span>
+                  </Link>
+                )}
+                {children}
+              </>
+            )}
+          </div>
         </main>
       </div>
 
@@ -789,22 +1074,27 @@ export default function ConsoleLayout({
       {/* Help / Getting Started */}
       <HelpModal open={helpOpen} onClose={() => setHelpOpen(false)} />
 
-      {/* Reset confirmation — many hands use this demo, no instant wipes */}
-      {resetConfirmOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center px-4" role="dialog" aria-modal="true" aria-label="Confirm reset">
-          <button
-            aria-label="Cancel reset"
-            onClick={() => setResetConfirmOpen(false)}
-            className="absolute inset-0 bg-black/50 backdrop-blur-[2px] cursor-default"
-          />
-          <div className="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-gray-200 p-6">
+      {/* Reset confirmation — many hands use this demo, no instant wipes.
+          Admin only, like the buttons that open it. */}
+      {isAdmin && resetConfirmOpen && (
+        // Shared Modal: Escape + Tab trap + focus restore; initial focus
+        // lands on Cancel (first focusable, no field) — the safe choice
+        // for a destructive confirm. Backdrop is not a tab stop.
+        <Modal
+          label="Confirm reset"
+          labelledBy="reset-dialog-title"
+          describedBy="reset-dialog-desc"
+          onClose={() => setResetConfirmOpen(false)}
+          backdropClassName="fixed inset-0 z-[70] flex items-center justify-center px-4 bg-black/50 backdrop-blur-[2px]"
+          panelClassName="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-gray-200 p-6 outline-none"
+        >
             <span className="w-12 h-12 rounded-2xl bg-red-50 border border-red-100 flex items-center justify-center text-red-500 mb-4">
               <AlertTriangle className="w-6 h-6" />
             </span>
-            <h2 className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)] text-gray-900">
+            <h2 id="reset-dialog-title" className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)] text-gray-900">
               Reset all demo data?
             </h2>
-            <p className="text-sm text-gray-500 mt-2 leading-relaxed">
+            <p id="reset-dialog-desc" className="text-sm text-gray-500 mt-2 leading-relaxed">
               This resets the shared demo data for EVERYONE using this software —
               fuel entries, steam, expenses, ledgers and everything else goes
               back to how it started, on every device.
@@ -823,8 +1113,7 @@ export default function ConsoleLayout({
                 Yes, reset everything
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

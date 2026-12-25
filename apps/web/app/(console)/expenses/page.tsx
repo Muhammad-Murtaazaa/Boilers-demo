@@ -8,7 +8,8 @@
  * selected date range.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, Suspense, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Receipt,
@@ -33,6 +34,7 @@ import {
 } from "lucide-react";
 import { DemoStore } from "../../demo-store";
 import type { Expense, ExpenseCategory, Site } from "../../demo-store";
+import Modal from "../_components/Modal";
 
 const CATEGORIES: ExpenseCategory[] = [
   "Diesel",
@@ -72,7 +74,10 @@ const isoOf = (d: Date): string => {
 const todayIso = (): string => isoOf(new Date());
 
 function downloadCsv(filename: string, rows: string[][]): void {
-  const escape = (cell: string) => `"${cell.replace(/"/g, '""')}"`;
+  // Quote every cell; prefix formula-leading cells (= + - @ tab CR) with '
+  // so spreadsheet apps treat user text as text, not a formula (CSV injection).
+  const escape = (cell: string) =>
+    `"${(/^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell).replace(/"/g, '""')}"`;
   const text = rows.map((r) => r.map(escape).join(",")).join("\r\n");
   const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -120,9 +125,9 @@ function StatusBadge({ status }: { status: Expense["status"] }) {
   );
 }
 
-export default function ExpensesPage() {
+function ExpensesPageInner() {
   const [mounted, setMounted] = useState(false);
-  const [, setTick] = useState(0);
+  const [tick, setTick] = useState(0);
 
   const [categoryFilter, setCategoryFilter] = useState<"all" | ExpenseCategory>("all");
   const [siteFilter, setSiteFilter] = useState("all");
@@ -148,22 +153,10 @@ export default function ExpensesPage() {
 
   const siteName = (id: string) => sites.find((s) => s.id === id)?.name ?? id;
 
-  const categoryTotals = useMemo(() => {
-    if (!mounted) return [];
-    const totals = DemoStore.expenseTotals(from || undefined, to || undefined);
-    return CATEGORIES.map((category) => {
-      const row = totals.find((t) => t.category === category);
-      return { category, total: row?.total ?? 0, count: row?.count ?? 0 };
-    });
-  }, [mounted, from, to]);
-
-  const grandTotal = categoryTotals.reduce((s, t) => s + t.total, 0);
-  const grandCount = categoryTotals.reduce((s, t) => s + t.count, 0);
-
-  const filtered = useMemo(() => {
+  const filteredNoCategory = useMemo(() => {
+    void tick; // store changes (add/approve/sync) refresh tiles + list (D-08)
     const q = search.trim().toLowerCase();
     return expenses
-      .filter((e) => categoryFilter === "all" || e.category === categoryFilter)
       .filter((e) => siteFilter === "all" || e.siteId === siteFilter)
       .filter((e) => statusFilter === "all" || e.status === statusFilter)
       .filter((e) => !from || e.date >= from)
@@ -178,7 +171,36 @@ export default function ExpensesPage() {
           e.category.toLowerCase().includes(q)
       )
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
-  }, [expenses, categoryFilter, siteFilter, statusFilter, from, to, search, sites]);
+  }, [expenses, siteFilter, statusFilter, from, to, search, sites, tick]);
+
+  const filtered = useMemo(
+    () =>
+      categoryFilter === "all"
+        ? filteredNoCategory
+        : filteredNoCategory.filter((e) => e.category === categoryFilter),
+    [filteredNoCategory, categoryFilter]
+  );
+
+  // Category tiles: approved totals under the site/status/search/date
+  // filters (category itself excluded — tiles are the breakdown, and
+  // clicking one filters the list). Grand Total foots to the tiles.
+  const categoryTotals = useMemo(
+    () =>
+      CATEGORIES.map((category) => {
+        const rows = filteredNoCategory.filter(
+          (e) => e.category === category && e.status === "approved"
+        );
+        return {
+          category,
+          total: rows.reduce((sum, e) => sum + e.amount, 0),
+          count: rows.length,
+        };
+      }),
+    [filteredNoCategory]
+  );
+
+  const grandTotal = categoryTotals.reduce((s, t) => s + t.total, 0);
+  const grandCount = categoryTotals.reduce((s, t) => s + t.count, 0);
 
   const filteredApprovedTotal = filtered
     .filter((e) => e.status === "approved")
@@ -215,29 +237,51 @@ export default function ExpensesPage() {
     });
   };
 
+  // Dashboard "Add expense" links here as /expenses?add=1.
+  const searchParams = useSearchParams();
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (autoOpened.current || !mounted || searchParams.get("add") !== "1") return;
+    autoOpened.current = true;
+    openForm();
+    window.history.replaceState(null, "", window.location.pathname);
+    // openForm re-created each render; ref guard makes this one-shot.
+  }, [searchParams, mounted]);
+
   const submitForm = () => {
     if (!form) return;
     const amount = Number(form.amount);
-    if (!form.date) return setFormError("Please pick a date.");
-    if (!form.siteId) return setFormError("Please choose a site.");
+    if (!form.date) return setFormError("Choose the date.");
+    if (!form.siteId) return setFormError("Choose the factory.");
     if (!Number.isFinite(amount) || amount <= 0)
       return setFormError("Enter an amount greater than zero.");
     if (!form.note.trim()) return setFormError("Add a short note so the expense is traceable.");
 
+    const formSite = sites.find((x) => x.id === form.siteId);
+    if (formSite && formSite.status !== "active") {
+      return setFormError(`Could not save: ${formSite.name} is inactive — expenses cannot be posted to an inactive factory.`);
+    }
+    const account = DemoStore.getAccounts().find((a) => a.kind === form.paidFrom);
+    const bal = account ? DemoStore.accountBalance(account.id) : null;
+    if (bal === null || amount > bal) {
+      return setFormError(
+        `Could not save: Rs. ${rs0(amount)} would overdraw ${form.paidFrom === "bank" ? "Bank" : "Cash"}${bal !== null ? ` (balance Rs. ${rs0(bal)})` : " (no such account)"}. Record a receipt first or pay from the other account.`
+      );
+    }
     const saved = DemoStore.addExpense({
       date: form.date,
       siteId: form.siteId,
       category: form.category,
       amount,
       note: form.note.trim(),
-      enteredBy: activeUser?.name ?? "Admin",
+      enteredBy: activeUser?.name ?? "Unknown",
       enteredVia: "admin",
       status: "approved",
       photo: null,
       paidFrom: form.paidFrom,
       staffId: null,
     });
-    if (!saved) return setFormError("Expense refused by the store — check the fields and retry.");
+    if (!saved) return setFormError("Could not save — the factory may be inactive, or the amount would overdraw Bank/Cash. Please check the details and try again.");
     setForm(null);
     setNotice(
       `Expense ${saved.entryNo} saved and approved — Rs. ${rs0(saved.amount)} ${saved.category} at ${siteName(saved.siteId)} (paid from ${saved.paidFrom}).`
@@ -246,7 +290,7 @@ export default function ExpensesPage() {
 
   const exportCsv = () => {
     downloadCsv("expenses.csv", [
-      ["Entry No", "Date", "Site", "Category", "Amount (Rs.)", "Note", "Entered By", "Via", "Status", "Paid From"],
+      ["Entry No", "Date", "Factory", "Category", "Amount (Rs.)", "Note", "Entered by", "Via", "Status", "Paid from"],
       ...filtered.map((e) => [
         e.entryNo,
         dmy(e.date),
@@ -255,7 +299,7 @@ export default function ExpensesPage() {
         rs2(e.amount),
         e.note,
         e.enteredBy,
-        e.enteredVia === "app" ? "Field App" : "Admin",
+        e.enteredVia === "app" ? "Field App" : "Office",
         e.status,
         e.paidFrom,
       ]),
@@ -296,7 +340,7 @@ export default function ExpensesPage() {
       </td>
       <td className="py-2.5 px-4 text-gray-700 whitespace-nowrap">{e.enteredBy}</td>
       <td className="py-2.5 px-4 text-gray-500 whitespace-nowrap">
-        {e.enteredVia === "app" ? "Field App" : "Admin"}
+        {e.enteredVia === "app" ? "Field App" : "Office"}
       </td>
       <td className="py-2.5 px-4">
         <StatusBadge status={e.status} />
@@ -323,17 +367,17 @@ export default function ExpensesPage() {
   const tableHead = (withRunning: boolean) => (
     <thead className="sticky top-0 bg-gray-50 z-10">
       <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
-        <th className="py-3 px-4 font-bold whitespace-nowrap">Date</th>
-        <th className="py-3 px-4 font-bold">Site</th>
-        <th className="py-3 px-4 font-bold">Category</th>
-        <th className="py-3 px-4 font-bold text-right">Amount</th>
-        {withRunning && <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Running Total</th>}
-        <th className="py-3 px-4 font-bold">Note</th>
-        <th className="py-3 px-4 font-bold">Entered By</th>
-        <th className="py-3 px-4 font-bold">Via</th>
-        <th className="py-3 px-4 font-bold">Status</th>
-        <th className="py-3 px-4 font-bold whitespace-nowrap">Paid From</th>
-        <th className="py-3 px-4 font-bold no-print">Photo</th>
+        <th scope="col" className="py-3 px-4 font-bold whitespace-nowrap">Date</th>
+        <th scope="col" className="py-3 px-4 font-bold">Factory</th>
+        <th scope="col" className="py-3 px-4 font-bold">Category</th>
+        <th scope="col" className="py-3 px-4 font-bold text-right">Amount</th>
+        {withRunning && <th scope="col" className="py-3 px-4 font-bold text-right whitespace-nowrap">Running Total</th>}
+        <th scope="col" className="py-3 px-4 font-bold">Note</th>
+        <th scope="col" className="py-3 px-4 font-bold">Entered by</th>
+        <th scope="col" className="py-3 px-4 font-bold">Via</th>
+        <th scope="col" className="py-3 px-4 font-bold">Status</th>
+        <th scope="col" className="py-3 px-4 font-bold whitespace-nowrap">Paid from</th>
+        <th scope="col" className="py-3 px-4 font-bold no-print">Photo</th>
       </tr>
     </thead>
   );
@@ -346,8 +390,8 @@ export default function ExpensesPage() {
             <Receipt className="w-6 h-6 text-[#FF6600]" /> Expenses
           </h1>
           <p className="text-sm text-gray-500 mt-1">
-            Site expenses by category. Foreman entries wait in Approvals; admin entries post approved
-            straight away.
+            Factory expenses by category. Foreman entries wait in Approvals; entries added here
+            in the office are approved straight away.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -377,7 +421,7 @@ export default function ExpensesPage() {
           <CheckCircle2 className="w-4 h-4 shrink-0" /> {notice}
           <button
             onClick={() => setNotice("")}
-            className="ml-auto p-1 text-emerald-600 hover:text-emerald-800"
+            className="ml-auto w-11 h-11 -my-2 -mr-2 flex items-center justify-center rounded-full text-emerald-600 hover:text-emerald-800 hover:bg-emerald-100"
             aria-label="Dismiss"
           >
             <X className="w-4 h-4" />
@@ -396,14 +440,15 @@ export default function ExpensesPage() {
         </Link>
       )}
 
-      {/* Category tiles (approved, selected date range) */}
-      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
+      {/* Category tiles (approved; site/status/search/date filters applied) */}
+      <div className="no-print grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3">
         {categoryTotals.map(({ category, total, count }) => {
           const Icon = CATEGORY_ICONS[category];
           const active = categoryFilter === category;
           return (
             <button
               key={category}
+              aria-pressed={active}
               onClick={() => setCategoryFilter(active ? "all" : category)}
               className={`text-left rounded-2xl border card-shadow p-4 transition-colors ${
                 active
@@ -448,7 +493,7 @@ export default function ExpensesPage() {
             onChange={(e) => setCategoryFilter(e.target.value as "all" | ExpenseCategory)}
             className={filterCls}
           >
-            <option value="all">All Categories</option>
+            <option value="all">All categories</option>
             {CATEGORIES.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -457,9 +502,9 @@ export default function ExpensesPage() {
           </select>
         </div>
         <div>
-          <label className={labelCls} htmlFor="exp-site">Site</label>
+          <label className={labelCls} htmlFor="exp-site">Factory</label>
           <select id="exp-site" value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={filterCls}>
-            <option value="all">All Sites</option>
+            <option value="all">All factories</option>
             {sites.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -475,7 +520,7 @@ export default function ExpensesPage() {
             onChange={(e) => setStatusFilter(e.target.value as "all" | Expense["status"])}
             className={filterCls}
           >
-            <option value="all">All Statuses</option>
+            <option value="all">All statuses</option>
             <option value="approved">Approved</option>
             <option value="pending">Pending</option>
             <option value="rejected">Rejected</option>
@@ -508,6 +553,7 @@ export default function ExpensesPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search expenses"
             placeholder="Search note, entry no, site, entered by…"
             className="w-full pl-9 pr-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] min-h-[44px]"
           />
@@ -630,8 +676,13 @@ export default function ExpensesPage() {
 
       {/* Add expense modal */}
       {form && (
-        <div className="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-overlay max-h-[92vh] overflow-y-auto">
+        <Modal
+          label="Add expense"
+          onClose={() => setForm(null)}
+          onSubmit={submitForm}
+          backdropClassName="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3"
+          panelClassName="w-full max-w-md bg-white rounded-2xl shadow-overlay max-h-[92vh] overflow-y-auto"
+        >
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
               <div>
                 <h3 className="text-base font-black text-gray-900">Add Expense</h3>
@@ -641,7 +692,7 @@ export default function ExpensesPage() {
               </div>
               <button
                 onClick={() => setForm(null)}
-                className="p-2 text-gray-400 hover:text-gray-700 rounded-lg"
+                className="w-11 h-11 -my-2 -mr-2 flex items-center justify-center text-gray-400 hover:text-gray-700 rounded-full hover:bg-gray-100"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -695,6 +746,8 @@ export default function ExpensesPage() {
                   <label className={labelCls} htmlFor="expf-amount">Amount (Rs.) *</label>
                   <input
                     id="expf-amount"
+                    aria-invalid={!!formError}
+                    aria-describedby={formError ? "expenses-form-error" : undefined}
                     type="number"
                     inputMode="decimal"
                     min="0"
@@ -729,7 +782,7 @@ export default function ExpensesPage() {
                 />
               </div>
               {formError && (
-                <p className="px-3 py-2.5 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                <p id="expenses-form-error" role="alert" className="px-3 py-2.5 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl">
                   {formError}
                 </p>
               )}
@@ -748,17 +801,17 @@ export default function ExpensesPage() {
                 <Plus className="w-4 h-4" /> Save Expense
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
 
       {/* Photo lightbox */}
       {photoView && photoView.photo && (
-        <div
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
-          onClick={() => setPhotoView(null)}
+        <Modal
+          label={`Expense ${photoView.entryNo} photo`}
+          onClose={() => setPhotoView(null)}
+          backdropClassName="no-print fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4"
+          panelClassName="w-full max-w-lg bg-white rounded-2xl overflow-hidden"
         >
-          <div className="w-full max-w-lg bg-white rounded-2xl overflow-hidden" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
               <p className="text-sm font-bold text-gray-900">
                 {photoView.entryNo} · {photoView.category} · Rs. {rs0(photoView.amount)} ·{" "}
@@ -766,7 +819,7 @@ export default function ExpensesPage() {
               </p>
               <button
                 onClick={() => setPhotoView(null)}
-                className="p-2 text-gray-400 hover:text-gray-700 rounded-lg"
+                className="w-11 h-11 -my-2 -mr-2 flex items-center justify-center text-gray-400 hover:text-gray-700 rounded-full hover:bg-gray-100"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -776,9 +829,16 @@ export default function ExpensesPage() {
             <p className="px-5 py-3 text-xs text-gray-500">
               {dmy(photoView.date)} · {photoView.note} · entered by {photoView.enteredBy}
             </p>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
+  );
+}
+
+export default function ExpensesPage() {
+  return (
+    <Suspense fallback={null}>
+      <ExpensesPageInner />
+    </Suspense>
   );
 }

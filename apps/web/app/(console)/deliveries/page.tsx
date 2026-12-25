@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, Suspense, useRef } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import {
   Search,
@@ -16,6 +17,7 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import { DemoStore, type EntryStatus, type FuelEntry } from "../../demo-store";
+import Modal from "../_components/Modal";
 
 // ---- formatting helpers (duplicated per module by design) ----
 const fmtRs = (n: number) =>
@@ -77,7 +79,50 @@ const inputCls =
   "min-h-[44px] rounded-xl border border-gray-300 bg-white px-3 text-sm font-medium text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#FF6600] focus:border-[#FF6600]";
 const labelCls = "block text-[11px] font-bold uppercase tracking-wider text-gray-400 mb-1";
 
-export default function DeliveriesPage() {
+// Hoisted: inline definition remounted headers + dropped focus (S2 D-04).
+function SortHeader({
+  label,
+  sortKey: key,
+  align = "left",
+  first = false,
+  activeKey,
+  dir,
+  onSort,
+}: {
+  label: string;
+  sortKey: SortKey;
+  align?: "left" | "right";
+  first?: boolean;
+  activeKey: SortKey;
+  dir: 1 | -1;
+  onSort: (key: SortKey) => void;
+}) {
+  const active = activeKey === key;
+  return (
+    <th
+      scope="col"
+      aria-sort={active ? (dir === 1 ? "ascending" : "descending") : undefined}
+      className={`${first ? "pl-5 pr-3" : "px-3"} py-3 font-bold ${align === "right" ? "text-right" : ""}`}
+    >
+      <button
+        onClick={() => onSort(key)}
+        className={`inline-flex items-center gap-1 min-h-[44px] uppercase tracking-wider hover:text-[#FF6600] ${
+          active ? "text-[#FF6600]" : ""
+        }`}
+        aria-label={`Sort by ${label}`}
+      >
+        {label}
+        {active ? (
+          dir === 1 ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
+        ) : (
+          <ArrowUpDown className="w-3 h-3 opacity-40" />
+        )}
+      </button>
+    </th>
+  );
+}
+
+function DeliveriesPageInner() {
   const [ready, setReady] = useState(false);
   const [tick, setTick] = useState(0);
 
@@ -107,6 +152,23 @@ export default function DeliveriesPage() {
 
   useEffect(() => {
     setReady(true);
+    // Deep links from GlobalSearch: ?search=<vehicle no> filters to that
+    // load, ?vendor=<id> / ?site=<id> apply the matching filter.
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const searchParam = params.get("search");
+      const vendorParam = params.get("vendor");
+      const siteParam = params.get("site");
+      if (searchParam) setSearch(searchParam);
+      if (vendorParam && DemoStore.getVendors().some((v) => v.id === vendorParam)) {
+        setVendorFilter(vendorParam);
+      }
+      if (siteParam && DemoStore.getSites().some((s) => s.id === siteParam)) {
+        setSiteFilter(siteParam);
+      }
+    } catch {
+      // ignore — plain /deliveries still works
+    }
     const unsub = DemoStore.subscribe(() => setTick((t) => t + 1));
     return unsub;
   }, []);
@@ -231,9 +293,20 @@ export default function DeliveriesPage() {
     setAddOpen(true);
   };
 
+  // Dashboard "Add fuel entry" links here as /deliveries?add=1.
+  const searchParams = useSearchParams();
+  const autoOpened = useRef(false);
+  useEffect(() => {
+    if (autoOpened.current || !data || searchParams.get("add") !== "1") return;
+    autoOpened.current = true;
+    openAdd();
+    window.history.replaceState(null, "", window.location.pathname);
+    // openAdd re-created each render; ref guard makes this one-shot.
+  }, [searchParams, data]);
+
   const submitAdd = () => {
     const qty = Number(formQty);
-    if (!formDate) return setFormError("Pick the delivery date.");
+    if (!formDate) return setFormError("Choose the delivery date.");
     if (!formVendorId) return setFormError("Choose the vendor.");
     if (!formSiteId) return setFormError("Choose the factory it was delivered to.");
     if (!formItemId) return setFormError("Choose the fuel item.");
@@ -248,45 +321,16 @@ export default function DeliveriesPage() {
       vehicleNo: formVehicle.trim(),
       driverName: formDriver.trim(),
       qtyMonds: qty,
-      enteredBy: data.activeUser?.name ?? "Admin",
+      enteredBy: data.activeUser?.name ?? "Unknown",
       enteredVia: "admin",
       receiptPhoto: null,
     });
-    if (!result) return setFormError("Could not save this entry. Check the details and try again.");
+    if (!result) return setFormError("Could not save — the vendor or factory may be inactive. Pick an active vendor and factory, then try again.");
     setAddOpen(false);
     setNotice(
       `Fuel entry ${result.entryNo} saved as Pending. Add the rate and approve it in Approvals — it counts in the ledgers only after approval.`
     );
   };
-
-  const SortHeader = ({
-    label,
-    sortKey: key,
-    align = "left",
-    first = false,
-  }: {
-    label: string;
-    sortKey: SortKey;
-    align?: "left" | "right";
-    first?: boolean;
-  }) => (
-    <th className={`${first ? "pl-5 pr-3" : "px-3"} py-3 font-bold ${align === "right" ? "text-right" : ""}`}>
-      <button
-        onClick={() => toggleSort(key)}
-        className={`inline-flex items-center gap-1 min-h-[32px] uppercase tracking-wider hover:text-[#FF6600] ${
-          sortKey === key ? "text-[#FF6600]" : ""
-        }`}
-        aria-label={`Sort by ${label}`}
-      >
-        {label}
-        {sortKey === key ? (
-          sortDir === 1 ? <ArrowUp className="w-3 h-3" /> : <ArrowDown className="w-3 h-3" />
-        ) : (
-          <ArrowUpDown className="w-3 h-3 opacity-40" />
-        )}
-      </button>
-    </th>
-  );
 
   const detailRow = (label: string, value: React.ReactNode) => (
     <div className="flex items-start justify-between gap-4 py-2 border-b border-gray-100 last:border-0">
@@ -363,7 +407,7 @@ export default function DeliveriesPage() {
             </select>
           </div>
           <div>
-            <label htmlFor="fd-site" className={labelCls}>Factory / Site</label>
+            <label htmlFor="fd-site" className={labelCls}>Factory</label>
             <select id="fd-site" value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={`${inputCls} w-full`}>
               <option value="all">All factories</option>
               {data.sites.map((s) => (
@@ -416,17 +460,17 @@ export default function DeliveriesPage() {
           <table className="w-full text-sm min-w-[1120px]">
             <thead className="sticky top-0 z-10">
               <tr className="bg-gray-50 text-left text-[11px] text-gray-400 shadow-[0_1px_0_#e5e7eb]">
-                <SortHeader label="Date" sortKey="date" first />
-                <SortHeader label="Entry" sortKey="entryNo" />
-                <SortHeader label="Vehicle" sortKey="vehicle" />
-                <SortHeader label="Vendor" sortKey="vendor" />
-                <SortHeader label="Factory delivered" sortKey="site" />
-                <SortHeader label="Fuel item" sortKey="item" />
-                <SortHeader label="Qty (Monds)" sortKey="qty" align="right" />
-                <SortHeader label="Rate" sortKey="rate" align="right" />
-                <SortHeader label="Amount" sortKey="amount" align="right" />
-                <SortHeader label="Status" sortKey="status" />
-                <SortHeader label="Entered by" sortKey="enteredBy" />
+                <SortHeader label="Date" sortKey="date" first activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Entry" sortKey="entryNo" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Vehicle" sortKey="vehicle" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Vendor" sortKey="vendor" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Factory delivered" sortKey="site" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Fuel item" sortKey="item" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Quantity (Monds)" sortKey="qty" align="right" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Rate" sortKey="rate" align="right" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Amount" sortKey="amount" align="right" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Status" sortKey="status" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
+                <SortHeader label="Entered by" sortKey="enteredBy" activeKey={sortKey} dir={sortDir} onSort={toggleSort} />
               </tr>
             </thead>
             <tbody>
@@ -450,7 +494,16 @@ export default function DeliveriesPage() {
                       )}
                     </div>
                   </td>
-                  <td className="px-3 py-3 font-bold whitespace-nowrap">{e.entryNo}</td>
+                  <td className="px-3 py-3 font-bold whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={(ev) => { ev.stopPropagation(); setDetailId(e.id); }}
+                      className="min-h-[44px] inline-flex items-center font-bold text-[#FF6600] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FF6600] rounded-lg px-1 -mx-1"
+                      aria-label={`View fuel entry ${e.entryNo}, vehicle ${e.vehicleNo}, ${data.vendorName.get(e.vendorId) ?? ""}`}
+                    >
+                      {e.entryNo}
+                    </button>
+                  </td>
                   <td className="px-3 py-3 font-extrabold whitespace-nowrap">{e.vehicleNo}</td>
                   <td className="px-3 py-3 font-semibold">{data.vendorName.get(e.vendorId) ?? "—"}</td>
                   <td className="px-3 py-3">{data.siteName.get(e.siteId) ?? "—"}</td>
@@ -517,9 +570,12 @@ export default function DeliveriesPage() {
 
       {/* Detail drawer */}
       {detail && (
-        <div className="fixed inset-0 z-[70]" role="dialog" aria-modal="true" aria-label={`Fuel entry ${detail.entryNo}`}>
-          <button aria-label="Close details" onClick={() => setDetailId(null)} className="absolute inset-0 bg-black/50 backdrop-blur-[2px] cursor-default" />
-          <aside className="absolute right-0 top-0 bottom-0 w-[420px] max-w-[92vw] bg-white shadow-2xl flex flex-col">
+        <Modal
+          label={`Fuel entry ${detail.entryNo}`}
+          onClose={() => setDetailId(null)}
+          backdropClassName="fixed inset-0 z-[70] bg-black/50 backdrop-blur-[2px]"
+          panelClassName="absolute right-0 top-0 bottom-0 w-[420px] max-w-[92vw] bg-white shadow-2xl flex flex-col"
+        >
             <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-gray-100 shrink-0">
               <div>
                 <h3 className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)]">
@@ -597,15 +653,18 @@ export default function DeliveriesPage() {
                 </Link>
               )}
             </div>
-          </aside>
-        </div>
+        </Modal>
       )}
 
       {/* Add entry modal */}
       {addOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center px-3 py-6" role="dialog" aria-modal="true" aria-label="Add fuel entry">
-          <button aria-label="Cancel" onClick={() => setAddOpen(false)} className="absolute inset-0 bg-black/50 backdrop-blur-[2px] cursor-default" />
-          <div className="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden max-h-full flex flex-col">
+        <Modal
+          label="Add fuel entry"
+          onClose={() => setAddOpen(false)}
+          onSubmit={submitAdd}
+          backdropClassName="fixed inset-0 z-[70] flex items-center justify-center px-3 py-6 bg-black/50 backdrop-blur-[2px]"
+          panelClassName="relative w-full max-w-lg bg-white rounded-3xl shadow-2xl border border-gray-200 overflow-hidden max-h-full flex flex-col"
+        >
             <div className="flex items-start justify-between px-6 pt-5 pb-4 border-b border-gray-100 shrink-0">
               <div>
                 <h3 className="text-lg font-extrabold tracking-tight font-[family-name:var(--font-display)]">
@@ -701,9 +760,16 @@ export default function DeliveriesPage() {
                 Cancel
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
+  );
+}
+
+export default function DeliveriesPage() {
+  return (
+    <Suspense fallback={null}>
+      <DeliveriesPageInner />
+    </Suspense>
   );
 }

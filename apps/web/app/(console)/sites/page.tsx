@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Building2, Gauge, MapPin, Pencil, Phone, Plus, Search, X } from "lucide-react";
 import { DemoStore, type Site } from "../../demo-store";
+import Modal from "../_components/Modal";
 
 // Factory sites (client model): each card is one client factory where our
 // boilers run — foreman, steam rate, client balance (DB), warehouse fuel
@@ -11,6 +12,12 @@ import { DemoStore, type Site } from "../../demo-store";
 
 function fmtRs(n: number): string {
   return `Rs. ${n.toLocaleString("en-PK", { maximumFractionDigits: Number.isInteger(n) ? 0 : 2 })}`;
+}
+
+/** dd/mm/yyyy for user-facing messages (never raw ISO). */
+function fmtDate(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  return d && m && y ? `${d}/${m}/${y}` : iso;
 }
 
 const inputCls =
@@ -33,7 +40,9 @@ interface SiteForm {
 export default function SitesPage() {
   const [, setTick] = useState(0);
   const [search, setSearch] = useState("");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: "error" | "success"; text: string } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [confirmOpening, setConfirmOpening] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Site | null>(null);
   const [form, setForm] = useState<SiteForm>({
@@ -43,6 +52,13 @@ export default function SitesPage() {
   });
 
   useEffect(() => {
+    // Deep link from GlobalSearch: /sites?search=<site name> filters to it.
+    try {
+      const searchParam = new URLSearchParams(window.location.search).get("search");
+      if (searchParam) setSearch(searchParam);
+    } catch {
+      // ignore — plain /sites still works
+    }
     const unsub = DemoStore.subscribe(() => setTick((t) => t + 1));
     return () => unsub();
   }, []);
@@ -71,6 +87,8 @@ export default function SitesPage() {
       foremanName: "", foremanPhone: "", openingBalance: "0",
       openingDate: "2026-10-31", status: "active",
     });
+    setFormError(null);
+    setConfirmOpening(false);
     setFormOpen(true);
   };
 
@@ -82,14 +100,28 @@ export default function SitesPage() {
       foremanPhone: s.foremanPhone, openingBalance: String(s.openingBalance),
       openingDate: s.openingDate, status: s.status,
     });
+    setFormError(null);
+    setConfirmOpening(false);
     setFormOpen(true);
   };
 
   const save = () => {
     const rate = Number(form.steamRatePerTon);
     const opening = Number(form.openingBalance);
-    if (!form.code.trim() || !form.name.trim() || !(rate > 0) || Number.isNaN(opening)) {
-      setNotice("Site code, name, a steam rate above zero and opening balance are required.");
+    if (!form.code.trim()) return setFormError("Enter the factory code.");
+    if (!form.name.trim()) return setFormError("Enter the factory name.");
+    if (!(rate > 0)) return setFormError("Enter the steam rate (Rs. per ton, more than zero).");
+    if (Number.isNaN(opening)) return setFormError("Enter the opening balance (type 0 if there is none).");
+    // Opening balance/date re-derive the whole client ledger — confirm first.
+    if (
+      editing &&
+      (opening !== editing.openingBalance || form.openingDate !== editing.openingDate) &&
+      !confirmOpening
+    ) {
+      setConfirmOpening(true);
+      setFormError(
+        `Opening balance/date changed (${fmtRs(editing.openingBalance)} on ${fmtDate(editing.openingDate)} → ${fmtRs(opening)} on ${fmtDate(form.openingDate)}). This changes the factory's ledger from the opening date. Click "Confirm opening change" to save.`
+      );
       return;
     }
     const payload = {
@@ -108,10 +140,12 @@ export default function SitesPage() {
       ? DemoStore.updateSite(editing.id, payload)
       : DemoStore.addSite(payload);
     if (!result) {
-      setNotice("Saving the site was refused by the store.");
+      setFormError("Could not save the factory — the code may already be in use. Please check the details and try again.");
       return;
     }
-    setNotice(null);
+    setFormError(null);
+    setConfirmOpening(false);
+    setNotice({ kind: "success", text: `Factory "${result.name}" (${result.code}) ${editing ? "updated" : "added"}.` });
     setFormOpen(false);
   };
 
@@ -121,16 +155,15 @@ export default function SitesPage() {
         <div>
           <div className="flex items-center gap-2">
             <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-orange-100 text-[#FF6600] uppercase tracking-wider">
-              Factory Sites
+              Factories
             </span>
-            <span className="text-xs text-gray-500 font-medium">Steam sold to each client factory</span>
+            <span className="text-xs text-gray-500 font-medium">Steam sold to each factory</span>
           </div>
           <h1 className="text-2xl sm:text-3xl font-extrabold text-[#111827] tracking-tight font-[family-name:var(--font-display)] mt-1">
-            Client Factory Sites
+            Factories
           </h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Every factory where our boilers run — client balance, warehouse fuel stock and staff,
-            live from the shared store.
+            Every factory where our boilers run — factory balance, warehouse fuel stock and staff.
           </p>
         </div>
 
@@ -138,7 +171,7 @@ export default function SitesPage() {
           <div className="bg-white px-4 py-2.5 rounded-2xl border border-gray-200 shadow-sm">
             <span className="text-[10px] font-bold text-gray-400 block uppercase">Operational Footprint</span>
             <span className="text-base font-extrabold text-gray-900">
-              {sites.length} Sites · {activeCount} Active
+              {sites.length} Factories · {activeCount} Active
             </span>
           </div>
           <button
@@ -146,7 +179,7 @@ export default function SitesPage() {
             className="flex items-center gap-2 px-5 min-h-[48px] rounded-2xl bg-[#FF6600] hover:bg-[#e55c00] text-white text-sm font-extrabold shadow-sm transition-colors"
           >
             <Plus className="w-4 h-4" />
-            <span>Add Site</span>
+            <span>Add Factory</span>
           </button>
         </div>
       </div>
@@ -154,7 +187,7 @@ export default function SitesPage() {
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-[#181B20] text-white rounded-3xl px-6 py-5">
           <div className="text-[11px] font-bold uppercase tracking-wider text-gray-400">
-            Total client balance (receivable)
+            Total factory balance (DB — factories owe us; CR — we owe them)
           </div>
           <div className="text-2xl font-extrabold mt-1 tabular-nums">
             {fmtRs(Math.abs(totalClientBalance))} {totalClientBalance >= 0 ? "DB" : "CR"}
@@ -178,9 +211,20 @@ export default function SitesPage() {
       </div>
 
       {notice && (
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          <span>{notice}</span>
-          <button onClick={() => setNotice(null)} aria-label="Dismiss" className="shrink-0">
+        <div
+          role="status"
+          className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${
+            notice.kind === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-amber-200 bg-amber-50 text-amber-800"
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss"
+            className="shrink-0 w-11 h-11 -my-2 -mr-2 flex items-center justify-center rounded-full hover:bg-black/5"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -192,6 +236,7 @@ export default function SitesPage() {
             <Search className="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
+              aria-label="Search sites"
               placeholder="Search sites, clients, cities, foremen…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -322,7 +367,7 @@ export default function SitesPage() {
                     className="flex items-center justify-center gap-1.5 w-full min-h-[44px] rounded-xl text-xs font-bold bg-white border border-gray-300 text-gray-700 hover:border-[#FF6600] hover:text-[#FF6600]"
                     aria-label={`Edit site ${site.name}`}
                   >
-                    <Pencil className="w-3.5 h-3.5" /> Edit Site
+                    <Pencil className="w-3.5 h-3.5" /> Edit Factory
                   </button>
                 </div>
               );
@@ -332,13 +377,17 @@ export default function SitesPage() {
       </div>
 
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-lg bg-white rounded-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <Modal
+          label={editing ? `Edit site ${editing.name}` : "Add site"}
+          onClose={() => setFormOpen(false)}
+          onSubmit={save}
+          panelClassName="w-full max-w-lg bg-white rounded-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+        >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-extrabold text-gray-900 font-[family-name:var(--font-display)]">
-                {editing ? `Edit Site — ${editing.name}` : "Add Site"}
+                {editing ? `Edit Factory — ${editing.name}` : "Add Factory"}
               </h2>
-              <button onClick={() => setFormOpen(false)} aria-label="Close" className="p-2">
+              <button onClick={() => setFormOpen(false)} aria-label="Close" className="w-11 h-11 -my-2 -mr-2 flex items-center justify-center rounded-full hover:bg-gray-100">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -388,17 +437,22 @@ export default function SitesPage() {
                   onChange={(e) => setForm({ ...form, foremanPhone: e.target.value })} placeholder="03xx-xxxxxxx" />
               </div>
               <div>
-                <label className={labelCls} htmlFor="site-opening">Opening Balance DB (Rs.)</label>
+                <label className={labelCls} htmlFor="site-opening">Opening Balance DB — factory owes us (Rs.)</label>
                 <input id="site-opening" className={inputCls} type="number" inputMode="numeric"
                   value={form.openingBalance}
-                  onChange={(e) => setForm({ ...form, openingBalance: e.target.value })} />
+                  onChange={(e) => { setConfirmOpening(false); setForm({ ...form, openingBalance: e.target.value }); }} />
               </div>
               <div>
                 <label className={labelCls} htmlFor="site-opening-date">Opening Date</label>
                 <input id="site-opening-date" className={inputCls} type="date" value={form.openingDate}
-                  onChange={(e) => setForm({ ...form, openingDate: e.target.value })} />
+                  onChange={(e) => { setConfirmOpening(false); setForm({ ...form, openingDate: e.target.value }); }} />
               </div>
             </div>
+            {formError && (
+              <p role="alert" className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+                {formError}
+              </p>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button onClick={() => setFormOpen(false)}
                 className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-white border border-gray-300 text-gray-700">
@@ -406,11 +460,10 @@ export default function SitesPage() {
               </button>
               <button onClick={save}
                 className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-[#FF6600] text-white hover:bg-[#e55c00]">
-                {editing ? "Save Changes" : "Add Site"}
+                {confirmOpening ? "Confirm opening change" : editing ? "Save Changes" : "Add Factory"}
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

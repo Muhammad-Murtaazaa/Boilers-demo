@@ -13,10 +13,14 @@ import { DemoStore } from "../../../demo-store";
 import {
   Banner,
   EmptyState,
+  MAX_NOTE_LEN,
+  MAX_QTY_MONDS,
   PageHeader,
+  ShowMoreButton,
   SiteBar,
   byDateDesc,
   cardCls,
+  entryDateError,
   fmtDate,
   fmtQty,
   inputCls,
@@ -24,7 +28,10 @@ import {
   primaryBtnCls,
   todayPKT,
   useFieldContext,
+  useSubmitGuard,
 } from "../_components/field-kit";
+
+const MOVEMENTS_PAGE = 25;
 
 export default function FieldWarehousePage() {
   const ctx = useFieldContext();
@@ -38,6 +45,9 @@ export default function FieldWarehousePage() {
   const [date, setDate] = useState(todayPKT());
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [visibleMovements, setVisibleMovements] = useState(MOVEMENTS_PAGE);
+  const [showAllMovements, setShowAllMovements] = useState(false);
+  const guard = useSubmitGuard();
 
   const balances = fuelItems.map((item) => {
     const row = summary.find((s) => s.fuelItemId === item.id);
@@ -51,33 +61,43 @@ export default function FieldWarehousePage() {
   const totalBalance = balances.reduce((sum, b) => sum + b.balance, 0);
   const selectedBalance = balances.find((b) => b.item.id === fuelItemId)?.balance ?? null;
 
-  const movements = DemoStore.getWarehouseMovements()
+  const allMovements = DemoStore.getWarehouseMovements()
     .filter((m) => m.siteId === ctx.siteId)
-    .sort(byDateDesc)
-    .slice(0, 25);
+    .sort(byDateDesc);
+  const movements = showAllMovements
+    ? allMovements
+    : allMovements.slice(0, visibleMovements);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!guard.begin()) return; // double-tap: first submit already writing
     setError(null);
     setSuccess(null);
 
-    if (!ctx.site) {
-      setError("No site is selected, so stock cannot be taken out.");
-      return;
-    }
+    const fail = (msg: string) => {
+      guard.end();
+      setError(msg);
+    };
+    if (!ctx.site) return fail("No site is selected, so stock cannot be taken out.");
     const qty = Number(qtyMonds);
-    if (!fuelItemId) return setError("Fuel item select karein jo boiler mein dala.");
-    if (!Number.isFinite(qty) || qty <= 0)
-      return setError("Quantity Monds mein sahi likhein (0 se zyada).");
-    if (!date) return setError("Date select karein.");
+    if (!fuelItemId) return fail("Fuel item select karein jo boiler mein dala.");
+    if (!Number.isFinite(qty) || qty < 0.01)
+      return fail("Quantity Monds mein sahi likhein (kam se kam 0.01 Monds).");
+    if (qty > MAX_QTY_MONDS)
+      return fail(
+        `Quantity ${fmtQty(MAX_QTY_MONDS)} Monds se zyada nahi ho sakti — quantity check karein.`
+      );
+    if (note.trim().length > MAX_NOTE_LEN)
+      return fail(`Note bohat lamba hai (max ${MAX_NOTE_LEN} characters).`);
+    const dateError = entryDateError(date);
+    if (dateError) return fail(dateError);
 
     const itemName = DemoStore.fuelItemById(fuelItemId)?.name ?? "Is item";
     const available = DemoStore.warehouseBalance(ctx.site.id, fuelItemId);
     if (qty > available) {
-      setError(
+      return fail(
         `Stock kam hai: ${itemName} sirf ${fmtQty(available, 2)} Monds available hai, aap ${fmtQty(qty, 2)} Monds nikal rahe hain. Quantity kam karein ya pehle approved load ka wait karein.`
       );
-      return;
     }
 
     const created = DemoStore.addWarehouseOut({
@@ -91,6 +111,7 @@ export default function FieldWarehousePage() {
     });
 
     if (!created) {
+      guard.end(500);
       setError(
         `Stock out save nahi hua — ${itemName} ka available balance ${fmtQty(available, 2)} Monds hai. Quantity check kar ke dobara try karein.`
       );
@@ -106,6 +127,7 @@ export default function FieldWarehousePage() {
     setQtyMonds("");
     setNote("");
     setDate(todayPKT());
+    guard.end(1000); // swallow the second tap of a double-tap
   };
 
   return (
@@ -203,6 +225,7 @@ export default function FieldWarehousePage() {
               type="number"
               inputMode="decimal"
               min="0"
+              max={MAX_QTY_MONDS}
               step="any"
               placeholder="e.g. 40"
               value={qtyMonds}
@@ -222,6 +245,7 @@ export default function FieldWarehousePage() {
             <input
               id="wh-date"
               type="date"
+              max={todayPKT()}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className={inputCls}
@@ -238,21 +262,28 @@ export default function FieldWarehousePage() {
             type="text"
             autoComplete="off"
             placeholder="e.g. Morning shift boiler feed"
+            maxLength={MAX_NOTE_LEN}
             value={note}
             onChange={(e) => setNote(e.target.value)}
             className={inputCls}
           />
         </div>
 
-        <button type="submit" disabled={!ctx.site} className={primaryBtnCls}>
-          <Send className="w-5 h-5" /> Stock out karein
+        <button
+          type="submit"
+          disabled={!ctx.site || guard.submitting}
+          className={primaryBtnCls}
+        >
+          <Send className="w-5 h-5" />{" "}
+          {guard.submitting ? "Stock out ho raha hai…" : "Stock out karein"}
         </button>
       </form>
 
       {/* Recent movements */}
       <section className={cardCls} aria-label="Recent movements">
         <h2 className="text-sm font-extrabold text-gray-900 flex items-center gap-1.5 mb-1">
-          <History className="w-4 h-4 text-[#FF6600]" /> Recent movements
+          <History className="w-4 h-4 text-[#FF6600]" /> Stock movements
+          <span className="text-gray-400 font-bold">({allMovements.length})</span>
         </h2>
         {movements.length === 0 ? (
           <EmptyState>
@@ -285,12 +316,12 @@ export default function FieldWarehousePage() {
                     <div className="text-xs text-gray-500 font-medium">
                       {fmtDate(m.date)} ·{" "}
                       {m.source === "fuel_entry"
-                        ? "Approved fuel load"
+                        ? "Approved load (andar)"
                         : m.source === "consumption"
-                          ? "Boiler consumption"
+                          ? "Boiler mein istemal (bahar)"
                           : m.source === "transfer"
-                            ? "Transfer"
-                            : "Adjustment"}
+                            ? "Transfer (doosri factory)"
+                            : "Adjustment (durusti)"}
                       {m.note ? ` · ${m.note}` : ""}
                     </div>
                     <div className="text-xs text-gray-400 font-medium">{m.enteredBy}</div>
@@ -302,12 +333,34 @@ export default function FieldWarehousePage() {
                         : "bg-orange-50 text-orange-700 border-orange-200"
                     }`}
                   >
-                    {isIn ? "IN" : "OUT"}
+                    {isIn ? "ANDAR" : "BAHAR"}
                   </span>
                 </li>
               );
             })}
           </ul>
+        )}
+        {!showAllMovements && (
+          <ShowMoreButton
+            shown={movements.length}
+            total={allMovements.length}
+            label="movements"
+            onMore={() => setVisibleMovements((c) => c + MOVEMENTS_PAGE)}
+          />
+        )}
+        {allMovements.length > MOVEMENTS_PAGE && (
+          <button
+            type="button"
+            onClick={() => {
+              setShowAllMovements((v) => !v);
+              setVisibleMovements(MOVEMENTS_PAGE);
+            }}
+            className="w-full min-h-[52px] mt-2 bg-white active:bg-orange-50 text-[#FF6600] font-extrabold text-sm rounded-2xl border border-orange-200"
+          >
+            {showAllMovements
+              ? `Sirf pehle ${MOVEMENTS_PAGE} dikhayein`
+              : `Sab ${allMovements.length} movements dikhayein (show all)`}
+          </button>
         )}
       </section>
     </div>

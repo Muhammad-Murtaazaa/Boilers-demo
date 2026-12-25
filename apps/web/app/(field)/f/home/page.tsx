@@ -172,7 +172,7 @@ export default function FieldHomePage() {
       {/* Pending approvals */}
       <section className={cardCls} aria-label="Pending approvals">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-sm font-extrabold text-gray-900">Waiting for office approval</h2>
+          <h2 className="text-sm font-extrabold text-gray-900">Office approval ka intezar</h2>
           <span
             className={`min-w-7 h-7 px-2 rounded-full text-sm font-extrabold flex items-center justify-center tabular-nums ${
               pendingTotal > 0 ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"
@@ -211,8 +211,8 @@ export default function FieldHomePage() {
       </section>
 
       {/* Quick actions */}
-      <section aria-label="Quick actions">
-        <h2 className="text-sm font-extrabold text-gray-900 mb-2.5">Quick actions</h2>
+      <section aria-label="Jaldi wale kaam">
+        <h2 className="text-sm font-extrabold text-gray-900 mb-2.5">Jaldi wale kaam</h2>
         <div className="grid grid-cols-2 gap-3">
           {QUICK_ACTIONS.map((action, i) => {
             const Icon = action.icon;

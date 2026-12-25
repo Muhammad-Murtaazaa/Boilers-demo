@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Panel, Button } from "@stoker/ui";
 import { Lock, Pencil, Plus, Search, Trash2, Wrench, X } from "lucide-react";
 import { DemoStore, type WorkOrder } from "../../demo-store";
+import Modal from "../_components/Modal";
 
 // Maintenance — ADMIN ONLY (client model). Non-admin users get a locked
 // notice and no work-order data is rendered at all.
@@ -49,7 +50,8 @@ export default function MaintenancePage() {
   const [statusFilter, setStatusFilter] = useState<"All" | WorkOrder["status"]>("All");
   const [priorityFilter, setPriorityFilter] = useState<"All" | WorkOrder["priority"]>("All");
   const [siteFilter, setSiteFilter] = useState<string>("All");
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ kind: "error" | "success"; text: string } | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<WorkOrder | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
@@ -68,6 +70,21 @@ export default function MaintenancePage() {
     const unsub = DemoStore.subscribe(() => setTick((t) => t + 1));
     return () => unsub();
   }, []);
+
+  // Armed delete-confirm expires: on any list/filter change and after 15s,
+  // so a stray later click can never delete (audit D-05).
+  const workOrderIds =
+    DemoStore.getActiveUser()?.role === "Admin"
+      ? DemoStore.getWorkOrders().map((w) => w.id).join(",")
+      : "";
+  useEffect(() => {
+    setConfirmDeleteId(null);
+  }, [workOrderIds, search, statusFilter, priorityFilter, siteFilter]);
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const t = setTimeout(() => setConfirmDeleteId(null), 15000);
+    return () => clearTimeout(t);
+  }, [confirmDeleteId]);
 
   const activeUser = DemoStore.getActiveUser();
 
@@ -137,6 +154,7 @@ export default function MaintenancePage() {
       date: new Date().toISOString().slice(0, 10),
       cost: "0",
     });
+    setFormError(null);
     setFormOpen(true);
   };
 
@@ -152,15 +170,16 @@ export default function MaintenancePage() {
       date: w.date,
       cost: String(w.cost),
     });
+    setFormError(null);
     setFormOpen(true);
   };
 
   const save = () => {
     const cost = Number(form.cost);
-    if (!form.title.trim() || !form.siteId || Number.isNaN(cost) || cost < 0) {
-      setNotice("Title, site and a cost of zero or more are required.");
-      return;
-    }
+    if (!form.title.trim()) return setFormError("Enter the title.");
+    if (!form.siteId) return setFormError("Choose the factory.");
+    if (Number.isNaN(cost) || cost < 0)
+      return setFormError("Enter the cost (0 if not known yet).");
     const payload = {
       siteId: form.siteId,
       boilerId: form.boilerId || null,
@@ -176,10 +195,11 @@ export default function MaintenancePage() {
       ? DemoStore.updateWorkOrder(editing.id, payload)
       : DemoStore.addWorkOrder(payload);
     if (!result) {
-      setNotice("Saving the work order was refused by the store.");
+      setFormError("Could not save the work order. Please check the details and try again — if it keeps happening, tell the office.");
       return;
     }
-    setNotice(null);
+    setFormError(null);
+    setNotice({ kind: "success", text: `Work order "${result.title}" ${editing ? "updated" : "created"}.` });
     setFormOpen(false);
   };
 
@@ -190,6 +210,7 @@ export default function MaintenancePage() {
     }
     DemoStore.deleteWorkOrder(w.id);
     setConfirmDeleteId(null);
+    setNotice({ kind: "success", text: `Work order "${w.title}" deleted.` });
   };
 
   const siteBoilers = boilers.filter((b) => b.siteId === form.siteId);
@@ -236,9 +257,20 @@ export default function MaintenancePage() {
       </div>
 
       {notice && (
-        <div className="flex items-start justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800">
-          <span>{notice}</span>
-          <button onClick={() => setNotice(null)} aria-label="Dismiss" className="shrink-0">
+        <div
+          role="status"
+          className={`flex items-start justify-between gap-3 rounded-2xl border px-4 py-3 text-sm ${
+            notice.kind === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-amber-200 bg-amber-50 text-amber-800"
+          }`}
+        >
+          <span>{notice.text}</span>
+          <button
+            onClick={() => setNotice(null)}
+            aria-label="Dismiss"
+            className="shrink-0 w-11 h-11 -my-2 -mr-2 flex items-center justify-center rounded-full hover:bg-black/5"
+          >
             <X className="w-4 h-4" />
           </button>
         </div>
@@ -250,6 +282,7 @@ export default function MaintenancePage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search work orders"
             placeholder="Search title, description, site…"
             className="w-full min-h-[44px] pl-9 pr-3 rounded-xl border border-gray-200 bg-white text-sm outline-none focus:ring-2 focus:ring-[#FF6600]/40"
           />
@@ -282,7 +315,7 @@ export default function MaintenancePage() {
           className="min-h-[44px] px-3 rounded-xl border border-gray-200 bg-white text-sm font-semibold"
           aria-label="Filter by site"
         >
-          <option value="All">All sites</option>
+          <option value="All">All factories</option>
           {sites.map((s) => (
             <option key={s.id} value={s.id}>{s.name}</option>
           ))}
@@ -299,13 +332,13 @@ export default function MaintenancePage() {
             <table className="w-full text-sm border-collapse">
               <thead>
                 <tr className="border-b border-gray-200 text-left text-[11px] uppercase tracking-wider text-gray-400">
-                  <th className="py-2 pr-3 font-bold">Work Order</th>
-                  <th className="py-2 pr-3 font-bold">Site / Boiler</th>
-                  <th className="py-2 pr-3 font-bold">Date</th>
-                  <th className="py-2 pr-3 font-bold">Priority</th>
-                  <th className="py-2 pr-3 font-bold">Status</th>
-                  <th className="py-2 pr-3 font-bold text-right">Cost</th>
-                  <th className="py-2 font-bold text-right">Actions</th>
+                  <th scope="col" className="py-2 pr-3 font-bold">Work Order</th>
+                  <th scope="col" className="py-2 pr-3 font-bold">Site / Boiler</th>
+                  <th scope="col" className="py-2 pr-3 font-bold">Date</th>
+                  <th scope="col" className="py-2 pr-3 font-bold">Priority</th>
+                  <th scope="col" className="py-2 pr-3 font-bold">Status</th>
+                  <th scope="col" className="py-2 pr-3 font-bold text-right">Cost</th>
+                  <th scope="col" className="py-2 font-bold text-right">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -377,13 +410,17 @@ export default function MaintenancePage() {
       </Panel>
 
       {formOpen && (
-        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-4">
-          <div className="w-full max-w-lg bg-white rounded-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto">
+        <Modal
+          label={editing ? "Edit work order" : "New work order"}
+          onClose={() => setFormOpen(false)}
+          onSubmit={save}
+          panelClassName="w-full max-w-lg bg-white rounded-3xl p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+        >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-extrabold text-gray-900 font-[family-name:var(--font-display)]">
                 {editing ? "Edit Work Order" : "New Work Order"}
               </h2>
-              <button onClick={() => setFormOpen(false)} aria-label="Close" className="p-2">
+              <button onClick={() => setFormOpen(false)} aria-label="Close" className="w-11 h-11 -my-2 -mr-2 flex items-center justify-center rounded-full hover:bg-gray-100">
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -400,7 +437,7 @@ export default function MaintenancePage() {
                   onChange={(e) => setForm({ ...form, description: e.target.value })} />
               </div>
               <div>
-                <label className={labelCls} htmlFor="wo-site">Site</label>
+                <label className={labelCls} htmlFor="wo-site">Factory</label>
                 <select id="wo-site" className={inputCls} value={form.siteId}
                   onChange={(e) => setForm({ ...form, siteId: e.target.value, boilerId: "" })}>
                   {sites.map((s) => (
@@ -447,6 +484,11 @@ export default function MaintenancePage() {
                   value={form.cost} onChange={(e) => setForm({ ...form, cost: e.target.value })} />
               </div>
             </div>
+            {formError && (
+              <p role="alert" className="rounded-2xl bg-red-50 border border-red-200 px-4 py-3 text-sm font-semibold text-red-700">
+                {formError}
+              </p>
+            )}
             <div className="flex justify-end gap-2 pt-2">
               <button onClick={() => setFormOpen(false)}
                 className="px-5 min-h-[44px] rounded-full text-sm font-bold bg-white border border-gray-300 text-gray-700">
@@ -457,8 +499,7 @@ export default function MaintenancePage() {
                 {editing ? "Save Changes" : "Create Work Order"}
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );

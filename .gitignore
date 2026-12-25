@@ -49,3 +49,14 @@ Thumbs.db
 # Minio local data if mounted
 minio_data/
 pg_data/
+
+# Shared-state data (contains phone numbers / account details) and secrets
+data/
+**/data/
+shared-state.json
+**/shared-state.json
+*.pem
+*.key
+
+# Audit scratch (reports/harnesses/live snapshots — never commit)
+audit-20261225/

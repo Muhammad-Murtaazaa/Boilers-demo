@@ -7,11 +7,14 @@ import type { SteamEntry } from "../../../demo-store";
 import {
   Banner,
   EmptyState,
+  MAX_STEAM_TONS,
   PageHeader,
+  ShowMoreButton,
   SiteBar,
   StatusChip,
   byDateDesc,
   cardCls,
+  entryDateError,
   fmtDate,
   fmtQty,
   fmtRs,
@@ -21,7 +24,10 @@ import {
   primaryBtnCls,
   todayPKT,
   useFieldContext,
+  useSubmitGuard,
 } from "../_components/field-kit";
+
+const LIST_PAGE = 20;
 
 type Shift = SteamEntry["shift"];
 
@@ -42,25 +48,56 @@ export default function FieldSteamPage() {
   const [date, setDate] = useState(todayPKT());
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [dupWarning, setDupWarning] = useState<{ msg: string; sig: string } | null>(null);
+  const [visibleCount, setVisibleCount] = useState(LIST_PAGE);
+  const guard = useSubmitGuard();
 
   const myEntries = DemoStore.getSteamEntries()
     .filter((e) => isMine(ctx, e))
     .sort(byDateDesc);
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
+  const attemptSubmit = (force: boolean) => {
+    if (!guard.begin()) return; // double-tap: first submit already writing
     setError(null);
     setSuccess(null);
 
-    if (!ctx.site) {
-      setError("No site is selected, so this steam log cannot be saved.");
-      return;
-    }
+    const fail = (msg: string) => {
+      guard.end();
+      setError(msg);
+    };
+    if (!ctx.site) return fail("No site is selected, so this steam log cannot be saved.");
     const qty = Number(tons);
-    if (!shift) return setError("Shift select karein — Morning, Evening ya Night.");
-    if (!Number.isFinite(qty) || qty <= 0)
-      return setError("Steam tons sahi likhein (0 se zyada).");
-    if (!date) return setError("Date select karein.");
+    if (!shift) return fail("Shift select karein — Morning, Evening ya Night.");
+    if (!Number.isFinite(qty) || qty < 0.01)
+      return fail("Steam tons sahi likhein (kam se kam 0.01 tons).");
+    if (qty > MAX_STEAM_TONS)
+      return fail(
+        `Steam ${fmtQty(MAX_STEAM_TONS)} tons se zyada nahi ho sakti ek shift mein — tons check karein, ya office se baat karein.`
+      );
+    const dateError = entryDateError(date);
+    if (dateError) return fail(dateError);
+
+    // Duplicate warning: same shift + date already logged at this site
+    // (and not rejected). Warn once; override for a genuine second log
+    // (e.g. a separate boiler total for the same shift).
+    if (!force) {
+      const dup = DemoStore.getSteamEntries().find(
+        (e) =>
+          e.siteId === ctx.site?.id &&
+          e.date === date &&
+          e.shift === shift &&
+          e.status !== "rejected"
+      );
+      if (dup) {
+        guard.end();
+        setDupWarning({
+          sig: `${shift}|${date}|${ctx.site.id}`,
+          msg: `Dhyan dein: ${fmtDate(dup.date)} ki ${dup.shift} shift ka steam log ${dup.entryNo} (${fmtQty(dup.tons, 2)} tons, ${dup.status}, ${dup.enteredBy}) pehle se mojood hai. Agar ye alag log hai to "Phir bhi bhejein" dabayein, warna Cancel kar ke check karein — duplicate log se client ka bill double ho jayega.`,
+        });
+        return;
+      }
+    }
+    setDupWarning(null);
 
     // No rate in the field app — the office approves at the site rate.
     const created = DemoStore.addSteamEntry({
@@ -74,16 +111,23 @@ export default function FieldSteamPage() {
     });
 
     if (!created) {
+      guard.end(500);
       setError("Steam log save nahi hua. Details check kar ke dobara try karein.");
       return;
     }
 
     setSuccess(
-      `Steam log ${created.entryNo} (${created.shift}, ${fmtQty(created.tons, 2)} tons) bhej diya gaya — office approval pending hai.`
+      `Steam log ${created.entryNo} (${created.shift}, ${fmtQty(created.tons, 2)} tons) is phone par save ho gaya hai. Internet milte hi office pohanch jayega, phir approval pending hoga.`
     );
     setShift("");
     setTons("");
     setDate(todayPKT());
+    guard.end(1000); // swallow the second tap of a double-tap
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    attemptSubmit(false);
   };
 
   return (
@@ -96,6 +140,30 @@ export default function FieldSteamPage() {
 
       {success && <Banner kind="success">{success}</Banner>}
       {error && <Banner kind="error">{error}</Banner>}
+      {dupWarning && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-3">
+          <p className="text-sm font-bold text-amber-900">{dupWarning.msg}</p>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={guard.submitting}
+              onClick={() =>
+                attemptSubmit(dupWarning.sig === `${shift}|${date}|${ctx.siteId}`)
+              }
+              className="min-h-[52px] bg-amber-600 active:bg-amber-800 disabled:opacity-50 text-white font-extrabold rounded-xl text-sm"
+            >
+              Phir bhi bhejein
+            </button>
+            <button
+              type="button"
+              onClick={() => setDupWarning(null)}
+              className="min-h-[52px] bg-white border border-gray-300 text-gray-700 font-extrabold rounded-xl text-sm"
+            >
+              Cancel — pehle check kar lein
+            </button>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={handleSubmit} className={`${cardCls} space-y-4`}>
         <div>
@@ -141,6 +209,7 @@ export default function FieldSteamPage() {
               type="number"
               inputMode="decimal"
               min="0"
+              max={MAX_STEAM_TONS}
               step="any"
               placeholder="e.g. 120"
               value={tons}
@@ -155,6 +224,7 @@ export default function FieldSteamPage() {
             <input
               id="steam-date"
               type="date"
+              max={todayPKT()}
               value={date}
               onChange={(e) => setDate(e.target.value)}
               className={inputCls}
@@ -186,8 +256,13 @@ export default function FieldSteamPage() {
           )}
         </div>
 
-        <button type="submit" disabled={!ctx.site} className={primaryBtnCls}>
-          <Send className="w-5 h-5" /> Send for approval
+        <button
+          type="submit"
+          disabled={!ctx.site || guard.submitting}
+          className={primaryBtnCls}
+        >
+          <Send className="w-5 h-5" />{" "}
+          {guard.submitting ? "Bhej rahe hain…" : "Approval ke liye bhejein"}
         </button>
       </form>
 
@@ -201,7 +276,7 @@ export default function FieldSteamPage() {
           <EmptyState>Abhi koi steam log nahi. Pehli shift upar se add karein.</EmptyState>
         ) : (
           <ul className="divide-y divide-gray-100">
-            {myEntries.map((entry) => {
+            {myEntries.slice(0, visibleCount).map((entry) => {
               const boiler = entry.boilerId ? DemoStore.boilerById(entry.boilerId) : null;
               return (
                 <li key={entry.id} className="py-3.5 space-y-1.5">
@@ -242,6 +317,11 @@ export default function FieldSteamPage() {
             })}
           </ul>
         )}
+        <ShowMoreButton
+          shown={Math.min(visibleCount, myEntries.length)}
+          total={myEntries.length}
+          onMore={() => setVisibleCount((c) => c + LIST_PAGE)}
+        />
       </section>
     </div>
   );

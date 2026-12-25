@@ -27,6 +27,7 @@ import {
 } from "lucide-react";
 import { DemoStore } from "../../demo-store";
 import type { Boiler, Site, SteamEntry } from "../../demo-store";
+import Modal from "../_components/Modal";
 
 type Shift = SteamEntry["shift"];
 const SHIFTS: Shift[] = ["Morning", "Evening", "Night"];
@@ -57,7 +58,10 @@ const isoOf = (d: Date): string => {
 const todayIso = (): string => isoOf(new Date());
 
 function downloadCsv(filename: string, rows: string[][]): void {
-  const escape = (cell: string) => `"${cell.replace(/"/g, '""')}"`;
+  // Quote every cell; prefix formula-leading cells (= + - @ tab CR) with '
+  // so spreadsheet apps treat user text as text, not a formula (CSV injection).
+  const escape = (cell: string) =>
+    `"${(/^[=+\-@\t\r]/.test(cell) ? `'${cell}` : cell).replace(/"/g, '""')}"`;
   const text = rows.map((r) => r.map(escape).join(",")).join("\r\n");
   const blob = new Blob([text], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
@@ -136,11 +140,12 @@ export default function SteamPage() {
     return boiler ? `${boiler.code} · ${boiler.model}` : id;
   };
 
-  const filtered = useMemo(() => {
+  // Shift tiles must not self-filter to zero (audit D-25): tiles derive from
+  // rows filtered by everything EXCEPT shift; the table applies shift too.
+  const filteredNoShift = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries
       .filter((e) => siteFilter === "all" || e.siteId === siteFilter)
-      .filter((e) => shiftFilter === "all" || e.shift === shiftFilter)
       .filter((e) => statusFilter === "all" || e.status === statusFilter)
       .filter((e) => !from || e.date >= from)
       .filter((e) => !to || e.date <= to)
@@ -153,7 +158,15 @@ export default function SteamPage() {
           (e.voucherNo ?? "").toLowerCase().includes(q)
       )
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
-  }, [entries, siteFilter, shiftFilter, statusFilter, from, to, search, sites]);
+  }, [entries, siteFilter, statusFilter, from, to, search, sites]);
+
+  const filtered = useMemo(
+    () =>
+      shiftFilter === "all"
+        ? filteredNoShift
+        : filteredNoShift.filter((e) => e.shift === shiftFilter),
+    [filteredNoShift, shiftFilter]
+  );
 
   const approvedShown = filtered.filter((e) => e.status === "approved");
   const totalTons = approvedShown.reduce((s, e) => s + e.tons, 0);
@@ -180,7 +193,9 @@ export default function SteamPage() {
   const shiftTotals = useMemo(
     () =>
       SHIFTS.map((shift) => {
-        const rows = approvedShown.filter((e) => e.shift === shift);
+        const rows = filteredNoShift.filter(
+          (e) => e.status === "approved" && e.shift === shift
+        );
         return {
           shift,
           tons: rows.reduce((s, e) => s + e.tons, 0),
@@ -188,7 +203,7 @@ export default function SteamPage() {
           count: rows.length,
         };
       }),
-    [approvedShown]
+    [filteredNoShift]
   );
 
   if (!mounted) {
@@ -213,10 +228,10 @@ export default function SteamPage() {
   const submitForm = () => {
     if (!form) return;
     const tons = Number(form.tons);
-    if (!form.date) return setFormError("Please pick a date.");
-    if (!form.siteId) return setFormError("Please choose a site.");
+    if (!form.date) return setFormError("Choose the date.");
+    if (!form.siteId) return setFormError("Choose the factory.");
     if (!Number.isFinite(tons) || tons <= 0)
-      return setFormError("Enter steam quantity greater than zero (tons).");
+      return setFormError("Enter the steam quantity in tons (more than zero).");
 
     const saved = DemoStore.addSteamEntry({
       date: form.date,
@@ -224,19 +239,19 @@ export default function SteamPage() {
       boilerId: form.boilerId || null,
       shift: form.shift,
       tons,
-      enteredBy: activeUser?.name ?? "Admin",
+      enteredBy: activeUser?.name ?? "Unknown",
       enteredVia: "admin",
     });
-    if (!saved) return setFormError("Steam entry refused by the store — check the fields and retry.");
+    if (!saved) return setFormError("Could not save — the factory may be inactive, or the boiler does not belong to that factory. Please check the details and try again.");
     setForm(null);
     setNotice(
-      `Steam entry ${saved.entryNo} saved as pending — ${tons2(saved.tons)} tons, ${saved.shift} shift at ${siteName(saved.siteId)}. Price and approve it in Approvals to post SV to the client ledger.`
+      `Steam entry ${saved.entryNo} saved as pending — ${tons2(saved.tons)} tons, ${saved.shift} shift at ${siteName(saved.siteId)}. Approve it in Approvals to charge the factory's ledger (SV — steam sale — voucher).`
     );
   };
 
   const exportCsv = () => {
     downloadCsv("steam-log.csv", [
-      ["Entry No", "Date", "Site", "Boiler", "Shift", "Tons", "Rate / Ton (Rs.)", "Amount (Rs.)", "Voucher", "Status", "Entered By", "Via"],
+      ["Entry No", "Date", "Factory", "Boiler", "Shift", "Tons", "Rate / Ton (Rs.)", "Amount (Rs.)", "Voucher", "Status", "Entered by", "Via"],
       ...filtered.map((e) => [
         e.entryNo,
         dmy(e.date),
@@ -249,7 +264,7 @@ export default function SteamPage() {
         e.voucherNo ?? "",
         e.status,
         e.enteredBy,
-        e.enteredVia === "app" ? "Field App" : "Admin",
+        e.enteredVia === "app" ? "Field App" : "Office",
       ]),
       [],
       ["", "", "", "", "Approved Total (shown)", tons2(totalTons), "", rs2(totalAmount), "", "", "", ""],
@@ -264,8 +279,8 @@ export default function SteamPage() {
             <Gauge className="w-6 h-6 text-[#FF6600]" /> Steam Log
           </h1>
           <p className="text-sm text-gray-500 mt-1">
-            Bio-steam supplied to factory clients by shift. Approved entries post SV debit to the
-            client ledger.
+            Steam supplied to factories by shift. Approved entries are charged to the
+            factory&apos;s ledger (SV — steam sale — voucher).
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -295,7 +310,7 @@ export default function SteamPage() {
           <CheckCircle2 className="w-4 h-4 shrink-0" /> {notice}
           <button
             onClick={() => setNotice("")}
-            className="ml-auto p-1 text-emerald-600 hover:text-emerald-800"
+            className="ml-auto w-11 h-11 -my-2 -mr-2 flex items-center justify-center rounded-full text-emerald-600 hover:text-emerald-800 hover:bg-emerald-100"
             aria-label="Dismiss"
           >
             <X className="w-4 h-4" />
@@ -315,13 +330,13 @@ export default function SteamPage() {
       )}
 
       {/* KPI tiles */}
-      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+      <div className="no-print grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         <div className="bg-white rounded-2xl border border-gray-200 card-shadow p-4">
           <p className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-gray-400">
             <Flame className="w-4 h-4 text-[#FF6600]" /> Steam Supplied
           </p>
           <p className="text-xl font-black text-gray-900 font-mono tracking-tight mt-1.5">
-            {tons2(totalTons)} t
+            {tons2(totalTons)} tons
           </p>
           <p className="text-[11px] text-gray-400 mt-0.5">{approvedShown.length} approved entries shown</p>
         </div>
@@ -342,6 +357,8 @@ export default function SteamPage() {
           return (
             <button
               key={shift}
+              aria-pressed={active}
+              title={active ? `Showing ${shift} only — tap to show all shifts` : `Filter to ${shift} shift`}
               onClick={() => setShiftFilter(active ? "all" : shift)}
               className={`text-left rounded-2xl border card-shadow p-4 transition-colors ${
                 active
@@ -356,9 +373,9 @@ export default function SteamPage() {
               >
                 <Icon className="w-4 h-4 text-[#FF6600]" /> {shift}
               </p>
-              <p className="text-xl font-black font-mono tracking-tight mt-1.5">{tons2(tons)} t</p>
+              <p className="text-xl font-black font-mono tracking-tight mt-1.5">{tons2(tons)} tons</p>
               <p className={`text-[11px] mt-0.5 ${active ? "text-gray-400" : "text-gray-400"}`}>
-                Rs. {rs0(amount)} · {count} entries
+                Rs. {rs0(amount)} · {count} entries{active ? " · filtering" : ""}
               </p>
             </button>
           );
@@ -371,7 +388,7 @@ export default function SteamPage() {
             {pending.length}
           </p>
           <p className="text-[11px] text-gray-400 mt-0.5">
-            {tons2(pending.reduce((s, e) => s + e.tons, 0))} tons awaiting approval
+            {tons2(pending.reduce((s, e) => s + e.tons, 0))} tons awaiting approval (all factories/dates)
           </p>
         </div>
       </div>
@@ -379,9 +396,9 @@ export default function SteamPage() {
       {/* Filters */}
       <div className="no-print bg-white rounded-2xl border border-gray-200 card-shadow p-4 flex flex-wrap items-end gap-3">
         <div>
-          <label className={labelCls} htmlFor="steam-site">Site</label>
+          <label className={labelCls} htmlFor="steam-site">Factory</label>
           <select id="steam-site" value={siteFilter} onChange={(e) => setSiteFilter(e.target.value)} className={filterCls}>
-            <option value="all">All Sites</option>
+            <option value="all">All factories</option>
             {sites.map((s) => (
               <option key={s.id} value={s.id}>
                 {s.name}
@@ -397,7 +414,7 @@ export default function SteamPage() {
             onChange={(e) => setShiftFilter(e.target.value as "all" | Shift)}
             className={filterCls}
           >
-            <option value="all">All Shifts</option>
+            <option value="all">All shifts</option>
             {SHIFTS.map((s) => (
               <option key={s} value={s}>
                 {s}
@@ -413,7 +430,7 @@ export default function SteamPage() {
             onChange={(e) => setStatusFilter(e.target.value as "all" | SteamEntry["status"])}
             className={filterCls}
           >
-            <option value="all">All Statuses</option>
+            <option value="all">All statuses</option>
             <option value="approved">Approved</option>
             <option value="pending">Pending</option>
             <option value="rejected">Rejected</option>
@@ -446,6 +463,7 @@ export default function SteamPage() {
           <input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search steam entries"
             placeholder="Search entry no, voucher, site, entered by…"
             className="w-full pl-9 pr-3 py-2.5 text-sm border border-gray-200 rounded-xl focus:outline-none focus:border-[#FF6600] min-h-[44px]"
           />
@@ -462,7 +480,7 @@ export default function SteamPage() {
             <span className="text-xs text-gray-500">
               {filtered.length} shown · approved{" "}
               <span className="font-mono font-bold text-gray-900">
-                {tons2(totalTons)} t / Rs. {rs0(totalAmount)}
+                {tons2(totalTons)} tons / Rs. {rs0(totalAmount)}
               </span>
             </span>
           </div>
@@ -470,16 +488,16 @@ export default function SteamPage() {
             <table className="w-full text-left text-xs min-w-[920px]">
               <thead className="sticky top-0 bg-gray-50 z-10">
                 <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
-                  <th className="py-3 px-4 font-bold whitespace-nowrap">Date</th>
-                  <th className="py-3 px-4 font-bold">Site</th>
-                  <th className="py-3 px-4 font-bold">Boiler</th>
-                  <th className="py-3 px-4 font-bold">Shift</th>
-                  <th className="py-3 px-4 font-bold text-right">Tons</th>
-                  <th className="py-3 px-4 font-bold text-right whitespace-nowrap">Rate / Ton</th>
-                  <th className="py-3 px-4 font-bold text-right">Amount</th>
-                  <th className="py-3 px-4 font-bold">Voucher</th>
-                  <th className="py-3 px-4 font-bold">Status</th>
-                  <th className="py-3 px-4 font-bold">Entered By</th>
+                  <th scope="col" className="py-3 px-4 font-bold whitespace-nowrap">Date</th>
+                  <th scope="col" className="py-3 px-4 font-bold">Factory</th>
+                  <th scope="col" className="py-3 px-4 font-bold">Boiler</th>
+                  <th scope="col" className="py-3 px-4 font-bold">Shift</th>
+                  <th scope="col" className="py-3 px-4 font-bold text-right">Tons</th>
+                  <th scope="col" className="py-3 px-4 font-bold text-right whitespace-nowrap">Rate / Ton</th>
+                  <th scope="col" className="py-3 px-4 font-bold text-right">Amount</th>
+                  <th scope="col" className="py-3 px-4 font-bold">Voucher</th>
+                  <th scope="col" className="py-3 px-4 font-bold">Status</th>
+                  <th scope="col" className="py-3 px-4 font-bold">Entered by</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -524,7 +542,7 @@ export default function SteamPage() {
                       <td className="py-2.5 px-4 text-gray-700 whitespace-nowrap">
                         {e.enteredBy}
                         <span className="block text-[10px] text-gray-400">
-                          {e.enteredVia === "app" ? "Field App" : "Admin"}
+                          {e.enteredVia === "app" ? "Field App" : "Office"}
                         </span>
                       </td>
                     </tr>
@@ -567,10 +585,10 @@ export default function SteamPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-gray-50">
                 <tr className="border-b border-gray-200 text-[11px] uppercase tracking-wider text-gray-500">
-                  <th className="py-3 px-4 font-bold">Site</th>
-                  <th className="py-3 px-4 font-bold">Shift</th>
-                  <th className="py-3 px-4 font-bold text-right">Tons</th>
-                  <th className="py-3 px-4 font-bold text-right">Amount</th>
+                  <th scope="col" className="py-3 px-4 font-bold">Factory</th>
+                  <th scope="col" className="py-3 px-4 font-bold">Shift</th>
+                  <th scope="col" className="py-3 px-4 font-bold text-right">Tons</th>
+                  <th scope="col" className="py-3 px-4 font-bold text-right">Amount</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -636,8 +654,13 @@ export default function SteamPage() {
 
       {/* Add steam modal */}
       {form && (
-        <div className="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3">
-          <div className="w-full max-w-md bg-white rounded-2xl shadow-overlay max-h-[92vh] overflow-y-auto">
+        <Modal
+          label="Add steam entry"
+          onClose={() => setForm(null)}
+          onSubmit={submitForm}
+          backdropClassName="no-print fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50 p-3"
+          panelClassName="w-full max-w-md bg-white rounded-2xl shadow-overlay max-h-[92vh] overflow-y-auto"
+        >
             <div className="flex items-center justify-between px-5 py-4 border-b border-gray-100">
               <div>
                 <h3 className="text-base font-black text-gray-900">Add Steam Entry</h3>
@@ -649,7 +672,7 @@ export default function SteamPage() {
               </div>
               <button
                 onClick={() => setForm(null)}
-                className="p-2 text-gray-400 hover:text-gray-700 rounded-lg"
+                className="w-11 h-11 -my-2 -mr-2 flex items-center justify-center text-gray-400 hover:text-gray-700 rounded-full hover:bg-gray-100"
                 aria-label="Close"
               >
                 <X className="w-5 h-5" />
@@ -716,7 +739,7 @@ export default function SteamPage() {
                   <option value="">Not specified</option>
                   {formBoilers.map((b) => (
                     <option key={b.id} value={b.id}>
-                      {b.code} · {b.model} · {b.capacityTph} TPH ({b.status})
+                      {b.code} · {b.model} · {b.capacityTph} tons per hour ({b.status})
                     </option>
                   ))}
                 </select>
@@ -725,6 +748,8 @@ export default function SteamPage() {
                 <label className={labelCls} htmlFor="steamf-tons">Steam Quantity (Tons) *</label>
                 <input
                   id="steamf-tons"
+                  aria-invalid={!!formError}
+                  aria-describedby={formError ? "steam-form-error" : undefined}
                   type="number"
                   inputMode="decimal"
                   min="0"
@@ -744,7 +769,7 @@ export default function SteamPage() {
                 )}
               </div>
               {formError && (
-                <p className="px-3 py-2.5 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl">
+                <p id="steam-form-error" role="alert" className="px-3 py-2.5 text-sm font-semibold text-red-700 bg-red-50 border border-red-200 rounded-xl">
                   {formError}
                 </p>
               )}
@@ -763,8 +788,7 @@ export default function SteamPage() {
                 <Plus className="w-4 h-4" /> Save (Pending)
               </button>
             </div>
-          </div>
-        </div>
+        </Modal>
       )}
     </div>
   );
